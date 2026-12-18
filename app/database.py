@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 
 from flask import current_app
-from sqlalchemy import URL, create_engine
+from sqlalchemy import URL, create_engine, event, inspect
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 
@@ -18,6 +18,7 @@ def init_database(app):
         URL.create("sqlite", database=str(app.config["DATABASE_PATH"])),
         connect_args={"check_same_thread": False},
     )
+    event.listen(engine, "connect", enforce_foreign_keys)
     try:
         Base.metadata.create_all(bind=engine)
         with engine.begin() as conn:
@@ -26,6 +27,7 @@ def init_database(app):
                 conn.exec_driver_sql("ALTER TABLE shoes ADD COLUMN sale_price FLOAT")
             if "sale_date" not in columns:
                 conn.exec_driver_sql("ALTER TABLE shoes ADD COLUMN sale_date DATE")
+            add_missing_indexes(conn)
         app.config["PHOTOS_ROOT"].mkdir(parents=True, exist_ok=True)
     except Exception:
         engine.dispose()
@@ -34,6 +36,26 @@ def init_database(app):
         "engine": engine,
         "session_factory": sessionmaker(bind=engine, autoflush=False),
     }
+
+
+def enforce_foreign_keys(dbapi_connection, _record):
+    # SQLite ignores declared foreign keys unless each connection enables them.
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+def add_missing_indexes(conn):
+    """create_all() skips existing tables, so older databases get the new indexes here."""
+    from app.models import Shoe, ShoePhoto
+
+    inspector = inspect(conn)
+    for table, column in ((Shoe.__table__, "pallet_id"), (ShoePhoto.__table__, "shoe_id")):
+        # A hand-made legacy table may lack the column: never block startup over an index.
+        if column not in {found["name"] for found in inspector.get_columns(table.name)}:
+            continue
+        index = next(index for index in table.indexes if index.name == f"ix_{table.name}_{column}")
+        index.create(conn, checkfirst=True)
 
 
 @contextmanager

@@ -20,7 +20,8 @@
             <img src="{{ media_url(p.file_path, 'm') }}" alt="{{ shoe.internal_id }} — zdjęcie {{ loop.index }}" class="gallery-image" {% if not loop.first %}loading="lazy"{% endif %} decoding="async" />
             <span class="gallery-zoom-hint">{{ icon('search') }} Powiększ</span>
           </a>
-          <div class="photo-meta"><span class="photo-path" title="{{ p.file_path }}">Zdjęcie {{ loop.index }}</span></div>
+          <div class="photo-meta"><span class="photo-path" title="{{ p.file_path }}">Zdjęcie {{ loop.index }}</span><form method="post" action="/shoes/{{ shoe.id }}/photos/{{ p.id }}/delete" data-confirm="Usunąć zdjęcie {{ loop.index }} produktu {{ shoe.internal_id }}? Plik trafi do folderu KOSZ_ZDJEC, skąd możesz go przywrócić." data-confirm-action="Usuń zdjęcie">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" /><button type="submit" class="btn-icon btn-danger-quiet" aria-label="Usuń zdjęcie {{ loop.index }}" title="Usuń zdjęcie">{{ icon('delete') }}</button></form></div>
         </article>
         {% endfor %}
       </div>
@@ -65,7 +66,7 @@
     <section class="card sale-panel" aria-labelledby="sale-title">
       <div class="section-heading"><span class="section-icon">{{ icon('wallet') }}</span><div><h2 id="sale-title">Sprzedaż</h2></div></div>
       {% if shoe.status == 'sold' %}
-      <span class="sale-label">Zapisana cena sprzedaży</span><strong class="sale-amount">{{ '%.2f'|format(shoe.sale_price or 0) }} <small>zł</small></strong>
+      <span class="sale-label">Zapisana cena sprzedaży</span><strong class="sale-amount">{{ (shoe.sale_price or 0)|pln }} <small>zł</small></strong>
       <p class="sale-date">Data sprzedaży <strong>{{ shoe.sale_date or '—' }}</strong></p>
       <details class="inline-disclosure" id="sale-edit" {% if g.form_errors and request.path.endswith('/sale') %}open{% endif %}>
         <summary>{{ icon('edit') }} Edytuj sprzedaż {{ icon('chevron', 'disclosure-chevron') }}</summary>

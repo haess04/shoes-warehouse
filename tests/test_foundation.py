@@ -11,11 +11,13 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from flask import Flask
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app import create_app
 from app.config import PROJECT_ROOT, configure_paths
 from app.database import get_session
-from app.models import Pallet, Shoe
+from app.models import Pallet, Shoe, ShoePhoto
 
 
 class FoundationTests(unittest.TestCase):
@@ -59,24 +61,30 @@ class FoundationTests(unittest.TestCase):
             create_app({"TESTING": True})
 
     def test_both_startup_methods_use_factory_without_starting_server(self):
-        for method in ("module", "file"):
-            with self.subTest(method=method):
+        # Waitress serves when installed; without it the Flask server is the fallback.
+        for method, waitress in (("module", True), ("file", True), ("module", False)):
+            with self.subTest(method=method, waitress=waitress):
                 code = (
-                    "from unittest.mock import patch; import runpy; import app; "
+                    "from unittest.mock import patch; import runpy, sys; import app; "
                     "from flask import Flask; "
                     "original=app.create_app; "
                     "factory=lambda: original({'TESTING': True, 'DATA_ROOT': "
-                    + repr(str(self.root / method)) + "}); "
+                    + repr(str(self.root / f"{method}-{waitress}")) + "}); "
                     "patch.object(app, 'create_app', factory).start(); "
-                    "server=patch.object(Flask, 'run'); mocked=server.start(); "
+                    "flask_run=patch.object(Flask, 'run').start(); "
+                    + ("import waitress; served=patch.object(waitress, 'serve').start(); " if waitress
+                       else "sys.modules['waitress']=None; ")
                     + ("runpy.run_module('app.main', run_name='__main__'); " if method == "module"
                        else "runpy.run_path(" + repr(str(PROJECT_ROOT / "app" / "main.py"))
                        + ", run_name='__main__'); ")
-                    + "mocked.assert_called_once(); "
-                    "assert mocked.call_args.kwargs['port'] == 5000"
+                    + ("served.assert_called_once(); flask_run.assert_not_called(); "
+                       "assert served.call_args.kwargs['port'] == 5000" if waitress
+                       else "flask_run.assert_called_once(); assert flask_run.call_args.kwargs['port'] == 5000")
                 )
-                env = dict(os.environ, PYTHONPATH=str(PROJECT_ROOT), PYTHONDONTWRITEBYTECODE="1")
-                subprocess.run([sys.executable, "-c", code], cwd=self.root, env=env, check=True)
+                env = dict(os.environ, PYTHONPATH=str(PROJECT_ROOT), PYTHONDONTWRITEBYTECODE="1",
+                           PYTHONIOENCODING="utf-8")
+                subprocess.run([sys.executable, "-c", code], cwd=self.root, env=env, check=True,
+                               stdout=subprocess.DEVNULL)
 
     def test_static_assets_remain_available(self):
         for path in ("/static/styles.css", "/static/favicon.svg"):
@@ -174,6 +182,45 @@ class FoundationTests(unittest.TestCase):
             columns = {row[1] for row in conn.execute("PRAGMA table_info(shoes)")}
             self.assertTrue({"sale_price", "sale_date"}.issubset(columns))
             self.assertEqual(conn.execute("SELECT name FROM shoes").fetchone()[0], "Legacy record")
+
+    def test_older_database_gains_indexes_without_touching_rows(self):
+        root = self.root / "older"
+        root.mkdir()
+        with closing(sqlite3.connect(root / "inventory.db")) as conn, conn:
+            conn.executescript("""
+                CREATE TABLE pallets (id INTEGER PRIMARY KEY, code VARCHAR(100) NOT NULL UNIQUE,
+                    delivery_date DATE NOT NULL, purchase_gross FLOAT NOT NULL, notes TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL);
+                CREATE TABLE shoes (id INTEGER PRIMARY KEY, pallet_id INTEGER NOT NULL REFERENCES pallets(id) ON DELETE CASCADE,
+                    internal_id VARCHAR(100) NOT NULL, name VARCHAR(255) NOT NULL, description TEXT,
+                    status VARCHAR(20) NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                    sale_price FLOAT, sale_date DATE);
+                CREATE TABLE shoe_photos (id INTEGER PRIMARY KEY, shoe_id INTEGER NOT NULL REFERENCES shoes(id) ON DELETE CASCADE,
+                    file_path VARCHAR(1000) NOT NULL, sort_order INTEGER NOT NULL);
+                INSERT INTO pallets (id, code, delivery_date, purchase_gross) VALUES (1, 'OLD', '2025-01-01', 10);
+                INSERT INTO shoes (id, pallet_id, internal_id, name, status) VALUES (1, 1, 'A1', 'Shoe', 'available');
+                INSERT INTO shoe_photos VALUES (1, 1, 'PALETY/OLD/A1/1.jpg', 0), (2, 1, 'PALETY\\OLD\\A1\\1.jpg', 1);
+            """)
+            before = conn.execute("SELECT * FROM shoe_photos ORDER BY id").fetchall()
+        self.make_app(root)
+        with closing(sqlite3.connect(root / "inventory.db")) as conn:
+            names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            self.assertTrue({"ix_shoes_pallet_id", "ix_shoe_photos_shoe_id"} <= names)
+            # Photo tools rely on rows that spell one file differently staying separate.
+            self.assertEqual(conn.execute("SELECT * FROM shoe_photos ORDER BY id").fetchall(), before)
+        self.make_app(root).extensions["offline_gate"].close()  # nothing left to migrate
+
+    def test_database_enforces_foreign_keys(self):
+        self.seed()
+        with self.app.app_context(), get_session() as session:
+            self.assertEqual(session.execute(text("PRAGMA foreign_keys")).scalar(), 1)
+            session.add(Shoe(pallet_id=999, internal_id="ORPHAN", name="No pallet", status="available"))
+            with self.assertRaises(IntegrityError):
+                session.flush()
+            session.rollback()
+            session.add(ShoePhoto(shoe_id=999, file_path="PALETY/A/1.jpg", sort_order=0))
+            with self.assertRaises(IntegrityError):
+                session.flush()
 
     def test_failed_transaction_rolls_back(self):
         with self.app.app_context():

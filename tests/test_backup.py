@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from app import create_app
-from app.backup import SETTINGS_FILE, BackupError, configured_folder, create_backup, entries, prune
+from app.backup import AUTH_COPY, SETTINGS_FILE, BackupError, configured_folder, create_backup, entries, prune
 from app.database import get_session
 from app.models import Pallet, Shoe
 
@@ -28,7 +28,10 @@ class BackupTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         os.environ.pop("MAGAZYNIER_BACKUP_DIR", None)
 
-    def make_app(self, **config):
+    def make_app(self, fresh=False, **config):
+        # Every start after the very first one finds an existing database.
+        if not fresh and not (self.root / "inventory.db").exists():
+            self.make_app(fresh=True, BACKUP_ENABLED=False).extensions["offline_gate"].close()
         app = create_app({"TESTING": True, "DATA_ROOT": self.root, "AUTH_DISABLED": True,
                           "WTF_CSRF_ENABLED": False, "BACKUP_ENABLED": True, **config})
         self.addCleanup(app.extensions["inventory_db"]["engine"].dispose)
@@ -66,6 +69,41 @@ class BackupTests(unittest.TestCase):
         startup = self.files("startup")
         self.assertEqual(len(startup), 1)
         self.assertEqual(self.codes(startup[0]), {"BOX_A"})
+
+    def test_new_installation_is_copied_after_its_first_write(self):
+        app = self.make_app(fresh=True)
+        self.assertEqual(self.files(), [])
+        self.assertIsNone(app.extensions["inventory_backup"]["last_error"])
+        self.post(app.test_client(), "/pallets", {"code": "BOX_NEW", "delivery_date": "2026-01-01", "purchase_gross": "10"})
+        self.assertEqual([self.codes(path) for path in self.files("auto")], [{"BOX_NEW"}])
+
+    def test_startup_copy_is_taken_before_the_schema_update(self):
+        self.root.mkdir(parents=True)
+        with closing(sqlite3.connect(self.root / "inventory.db")) as db, db:
+            db.executescript("""
+                CREATE TABLE pallets (id INTEGER PRIMARY KEY, code VARCHAR(100) NOT NULL UNIQUE,
+                    delivery_date DATE NOT NULL, purchase_gross FLOAT NOT NULL, notes TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL);
+                CREATE TABLE shoes (id INTEGER PRIMARY KEY, pallet_id INTEGER NOT NULL REFERENCES pallets(id),
+                    internal_id VARCHAR(100) NOT NULL, name VARCHAR(255) NOT NULL, description TEXT,
+                    status VARCHAR(20) NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL);
+                INSERT INTO pallets (id, code, delivery_date, purchase_gross) VALUES (1, 'OLD', '2025-01-01', 10);
+            """)
+        self.make_app()
+        indexes = "SELECT name FROM sqlite_master WHERE type='index' AND name='ix_shoes_pallet_id'"
+        with closing(sqlite3.connect(self.files("startup")[0])) as copy:
+            self.assertEqual(copy.execute(indexes).fetchall(), [])
+            self.assertEqual({row[1] for row in copy.execute("PRAGMA table_info(shoes)")} & {"sale_price"}, set())
+        with closing(sqlite3.connect(self.root / "inventory.db")) as live:
+            self.assertEqual(live.execute(indexes).fetchall(), [("ix_shoes_pallet_id",)])
+
+    def test_account_database_is_copied_alongside_and_never_rotated(self):
+        self.make_app()
+        account = self.backups / AUTH_COPY
+        with closing(sqlite3.connect(account.as_uri() + "?mode=ro", uri=True)) as db:
+            self.assertIn(("owner",), db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
+        prune(self.backups, now=datetime(2030, 1, 1))
+        self.assertTrue(account.exists())
 
     def test_tests_and_disabled_apps_make_no_copies(self):
         create_app_config = {"TESTING": True, "DATA_ROOT": self.root, "AUTH_DISABLED": True, "WTF_CSRF_ENABLED": False}

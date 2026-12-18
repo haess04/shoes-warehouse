@@ -10,7 +10,7 @@ if __package__ is None or __package__ == "":
     sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 from flask import Blueprint, abort, current_app, g, redirect, render_template, request, send_file, url_for
-from sqlalchemy import case, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import joinedload
 
 from app.database import get_session
@@ -19,6 +19,7 @@ from app.media import IMAGE_EXTENSIONS, THUMB_SIZES, safe_media_path, thumbnail_
 from app.validation import FormError, calendar_date, form_handler, identifier, money, read_form, text
 from app.analytics import PERIOD_OPTIONS, build_sales_analytics, valid_sale_price
 from app.backup import BackupError, backup_status, create_backup
+from app.formatting import pln
 
 
 routes = Blueprint("inventory", __name__)
@@ -34,6 +35,10 @@ SHOE_FORM = {
     "name": lambda v: text(v, "Nazwa", 255),
     "description": lambda v: text(v, "Opis", 10000, False),
 }
+# Deleted photos leave the shoe folder, or the next synchronization would link
+# them again. The folder sits in the data root, outside PALETY, so it is never served.
+PHOTO_TRASH = "KOSZ_ZDJEC"
+INSPECTOR_PHOTOS_PER_PAGE = 200
 SALE_FORM = {
     "sale_price": lambda v: money(v, "Cena sprzedaży"),
     "sale_date": lambda v: calendar_date(v, "Data sprzedaży"),
@@ -49,6 +54,28 @@ def all_terms_filters(query_text, *fields):
 
 def expected_shoe_dir(pallet_code: str, shoe_internal_id: str) -> Path:
     return current_app.config["PHOTOS_ROOT"] / pallet_code / shoe_internal_id
+
+
+def shoe_photo_folder(pallet: Pallet, shoe: Shoe) -> Path | None:
+    """The existing folder that synchronization reads for this shoe, if any."""
+    folder = expected_shoe_dir(pallet.code, shoe.internal_id)
+    if folder.is_dir():
+        return folder
+    legacy_folder = current_app.config["DATA_ROOT"] / pallet.code / shoe.internal_id
+    return legacy_folder if legacy_folder.is_dir() else None
+
+
+def move_to_photo_trash(path: Path) -> Path:
+    """Move a photo under KOSZ_ZDJEC, keeping its relative path; never overwrite."""
+    root = current_app.config["DATA_ROOT"].resolve()
+    target = root / PHOTO_TRASH / path.relative_to(root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stem, suffix, counter = target.stem, target.suffix, 2
+    while target.exists():
+        target = target.with_name(f"{stem}-{counter}{suffix}")
+        counter += 1
+    os.rename(path, target)  # Same volume; fails instead of replacing an existing file.
+    return target
 
 
 def next_internal_id_for_pallet(pallet_code: str, internal_ids: list[str]) -> str:
@@ -79,13 +106,9 @@ def sync_shoe_photos(session, pallet: Pallet, shoe: Shoe) -> dict:
         identifier(shoe.internal_id, "ID buta")
     except ValueError as exc:
         raise FormError({"_form": str(exc)}) from exc
-    folder = expected_shoe_dir(pallet.code, shoe.internal_id)
-    if not folder.exists() or not folder.is_dir():
-        legacy_folder = current_app.config["DATA_ROOT"] / pallet.code / shoe.internal_id
-        if legacy_folder.exists() and legacy_folder.is_dir():
-            folder = legacy_folder
-        else:
-            return {"added": 0, "removed": 0, "missing": 1}
+    folder = shoe_photo_folder(pallet, shoe)
+    if folder is None:
+        return {"added": 0, "removed": 0, "missing": 1}
 
     root = current_app.config["DATA_ROOT"].resolve()
     if not folder.resolve().is_relative_to(root) or folder.resolve() != folder:
@@ -114,10 +137,6 @@ def sync_shoe_photos(session, pallet: Pallet, shoe: Shoe) -> dict:
     return {"added": added, "removed": removed, "missing": 0}
 
 
-def safe_abs_from_rel(rel_path: str) -> Path | None:
-    return safe_media_path(rel_path)
-
-
 def local_today() -> date:
     return datetime.now().astimezone().date()
 
@@ -132,7 +151,7 @@ def media_file(rel_path: str):
     size = request.args.get("size")
     if size is not None and size not in THUMB_SIZES:
         abort(404)
-    abs_path = safe_abs_from_rel(rel_path)
+    abs_path = safe_media_path(rel_path)
     if not abs_path or not abs_path.exists() or not abs_path.is_file():
         abort(404)
     served = (thumbnail_for(abs_path, size) if size else None) or abs_path
@@ -297,15 +316,32 @@ def home_post():
 
 @routes.get("/db-inspector")
 def db_inspector():
+    # Photo links run into the tens of thousands: page and search them on the
+    # server. Pallets and shoes stay complete for the instant in-page filter.
+    photos_q = request.args.get("photos_q", "").strip()[:200]
+    try:
+        requested_page = int(request.args.get("photos_page", "1"))
+    except ValueError:
+        requested_page = 1
     with get_session() as session:
         pallets = session.query(Pallet).order_by(Pallet.id.asc()).all()
         shoes = session.query(Shoe).order_by(Shoe.id.asc()).all()
-        photos = session.query(ShoePhoto).order_by(ShoePhoto.id.asc()).all()
+        photos_query = session.query(ShoePhoto)
+        if photos_q:
+            path_matches = and_(*all_terms_filters(photos_q, ShoePhoto.file_path))
+            if photos_q.isascii() and photos_q.isdigit() and len(photos_q) <= 18:
+                path_matches = or_(ShoePhoto.shoe_id == int(photos_q), path_matches)
+            photos_query = photos_query.filter(path_matches)
+        found = photos_query.count()
+        pages = max(1, -(-found // INSPECTOR_PHOTOS_PER_PAGE))
+        page = min(max(requested_page, 1), pages)
+        photos = (photos_query.order_by(ShoePhoto.id.asc())
+                  .offset((page - 1) * INSPECTOR_PHOTOS_PER_PAGE).limit(INSPECTOR_PHOTOS_PER_PAGE).all())
 
         stats = {
             "pallets_count": len(pallets),
             "shoes_count": len(shoes),
-            "photos_count": len(photos),
+            "photos_count": session.query(func.count(ShoePhoto.id)).scalar(),
             "sold_shoes_count": sum(1 for s in shoes if s.status == "sold"),
             "sold_total": sum((s.sale_price or 0.0) for s in shoes if s.status == "sold"),
         }
@@ -315,6 +351,9 @@ def db_inspector():
         pallets=pallets,
         shoes=shoes,
         photos=photos,
+        photo_page={"q": photos_q, "page": page, "pages": pages, "found": found,
+                    "first": (page - 1) * INSPECTOR_PHOTOS_PER_PAGE + 1 if photos else 0,
+                    "last": (page - 1) * INSPECTOR_PHOTOS_PER_PAGE + len(photos)},
         stats=stats,
         backup=backup_status(current_app),
     )
@@ -348,7 +387,7 @@ def pallet_detail(pallet_id: int):
         total_shoes_count = len(all_shoes_in_pallet)
         sold_shoes_count = sum(1 for item in all_shoes_in_pallet if item.status == "sold")
         sold_value = sum((item.sale_price or 0.0) for item in all_shoes_in_pallet if item.status == "sold")
-        sold_value_label = f"{sold_value:.2f} zł"
+        sold_value_label = f"{pln(sold_value)} zł"
 
         shoe_ids = [s.id for s in shoes]
         photos = (
@@ -367,8 +406,6 @@ def pallet_detail(pallet_id: int):
         first_photo_by_shoe = {
             shoe_id: shoe_photos[0] for shoe_id, shoe_photos in photos_by_shoe.items() if shoe_photos
         }
-
-        expected_dirs = {s.id: str(expected_shoe_dir(pallet.code, s.internal_id)) for s in shoes}
 
     return render_template(
         "pallet_detail.html",
@@ -649,7 +686,6 @@ def sync_photos_for_shoe(shoe_id: int):
         session.commit()
         g.success_message = ("Nie znaleziono folderu zdjęć. Nic nie zmieniono." if stats["missing"] else
                              f"Zdjęcia: dodano {stats['added']}, usunięto powiązania {stats['removed']}. Plików nie usunięto z dysku.")
-        pallet_id = pallet.id
 
     return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))
 
@@ -658,51 +694,70 @@ def sync_photos_for_shoe(shoe_id: int):
 @form_handler("shoe_detail", "Dodano zdjęcie.", {"file_path": lambda v: text(v, "Ścieżka zdjęcia", 1000)})
 def add_photo_path(shoe_id: int):
     file_path = g.validated["file_path"].replace("\\", "/")
-    if safe_abs_from_rel(file_path) is None:
+    if safe_media_path(file_path) is None:
         raise FormError({"file_path": "Wskaż istniejący obraz w katalogu PALETY. Ścieżki poza magazynem są zabronione."})
     with get_session() as session:
         shoe = session.query(Shoe).filter(Shoe.id == shoe_id).first()
         if not shoe:
             return redirect(url_for("inventory.home"))
 
-        if file_path:
-            exists = (
-                session.query(ShoePhoto)
-                .filter(ShoePhoto.shoe_id == shoe.id, ShoePhoto.file_path == file_path)
-                .first()
-            )
-            if exists:
-                raise FormError({"file_path": "To zdjęcie jest już przypisane do buta."})
-            if not exists:
-                max_order = (
-                    session.query(ShoePhoto.sort_order)
-                    .filter(ShoePhoto.shoe_id == shoe.id)
-                    .order_by(ShoePhoto.sort_order.desc())
-                    .first()
-                )
-                next_order = (max_order[0] + 1) if max_order else 0
-                session.add(ShoePhoto(shoe_id=shoe.id, file_path=file_path, sort_order=next_order))
-                session.commit()
+        exists = (
+            session.query(ShoePhoto.id)
+            .filter(ShoePhoto.shoe_id == shoe.id, ShoePhoto.file_path == file_path)
+            .first()
+        )
+        if exists:
+            raise FormError({"file_path": "To zdjęcie jest już przypisane do buta."})
+        max_order = (
+            session.query(ShoePhoto.sort_order)
+            .filter(ShoePhoto.shoe_id == shoe.id)
+            .order_by(ShoePhoto.sort_order.desc())
+            .first()
+        )
+        next_order = (max_order[0] + 1) if max_order else 0
+        session.add(ShoePhoto(shoe_id=shoe.id, file_path=file_path, sort_order=next_order))
+        session.commit()
 
     return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))
 
 
-@routes.post("/shoe-photos/<int:photo_id>/delete")
-@form_handler("home", "Usunięto powiązanie zdjęcia. Plik pozostał na dysku.")
-def delete_photo_path(photo_id: int):
+@routes.post("/shoes/<int:shoe_id>/photos/<int:photo_id>/delete")
+@form_handler("shoe_detail", "Usunięto zdjęcie.")
+def delete_photo(shoe_id: int, photo_id: int):
     with get_session() as session:
-        photo = session.query(ShoePhoto).filter(ShoePhoto.id == photo_id).first()
-        if not photo:
-            return redirect(url_for("inventory.home"))
-
-        shoe = session.query(Shoe).filter(Shoe.id == photo.shoe_id).first()
-        if not shoe:
-            return redirect(url_for("inventory.home"))
-
-        shoe_id = shoe.id
+        photo = session.get(ShoePhoto, photo_id)
+        if photo.shoe_id != shoe_id:
+            abort(404)
+        shoe = session.get(Shoe, shoe_id)
+        pallet = session.get(Pallet, shoe.pallet_id)
+        path = safe_media_path(photo.file_path)
+        folder = shoe_photo_folder(pallet, shoe)
+        # Only a file in this shoe's own folder would come back on the next sync.
+        own_file = path is not None and folder is not None and path.parent == folder.resolve()
+        if own_file and session.query(ShoePhoto.id).filter(
+                ShoePhoto.file_path == photo.file_path, ShoePhoto.id != photo.id).first():
+            raise FormError({"_form": "To zdjęcie jest przypisane także do innego buta, więc plik musi zostać "
+                                      "w folderze. Najpierw usuń je przy tamtym bucie."})
         session.delete(photo)
         session.commit()
 
+    # Database first: if the move fails, the file stays in the folder and the
+    # next synchronization simply links it again. Nothing is lost either way.
+    if own_file:
+        try:
+            trashed = move_to_photo_trash(path)
+        except OSError:
+            current_app.logger.exception("Moving a deleted photo to the trash failed")
+            g.flash_category = "error"
+            g.success_message = ("Odpięto zdjęcie, ale nie udało się przenieść pliku do kosza. "
+                                 "Plik został w folderze buta i wróci przy następnej synchronizacji.")
+        else:
+            g.success_message = (f"Usunięto zdjęcie. Plik przeniesiono do {to_rel_path(trashed)} — aby je przywrócić, "
+                                 "przenieś go z powrotem do folderu buta i zsynchronizuj zdjęcia.")
+    elif path is None:
+        g.success_message = "Usunięto powiązanie z brakującym plikiem."
+    else:
+        g.success_message = "Odpięto zdjęcie. Plik leży poza folderem tego buta, więc został na miejscu."
     return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))
 
 
@@ -710,5 +765,14 @@ if __name__ == "__main__":
     from app import create_app
 
     app = create_app()
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    try:
+        from waitress import serve
+    except ImportError:
+        print("Brak pakietu waitress (pip install -r requirements.txt) - uruchamiam serwer testowy Flaska.")
+        app.run(host="0.0.0.0", port=5000, debug=False)
+    else:
+        print("Magazynier działa: http://localhost:5000 (Ctrl+C zatrzymuje aplikację).")
+        # Several threads, so a phone, a computer and slow first-time photo
+        # previews do not wait for each other.
+        serve(app, host="0.0.0.0", port=5000, threads=8)
 

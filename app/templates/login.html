@@ -8,7 +8,7 @@
   {% if setup_required %}
     <h1 id="login-title">Najpierw skonfiguruj dostęp</h1>
     <p class="muted">Konto właściciela nie zostało jeszcze utworzone. Konfigurację wykonuje się wyłącznie w terminalu na komputerze z aplikacją.</p>
-    <p class="setup-command">python -m flask --app app:create_app init-owner</p>
+    <p class="setup-command">python -m app.owner init-owner</p>
     <p class="field-help">Nie ma domyślnego hasła ani rejestracji przez przeglądarkę. Po utworzeniu konta odśwież tę stronę.</p>
     <a class="btn-tonal" href="{{ url_for('auth.login') }}">Odśwież logowanie</a>
   {% else %}

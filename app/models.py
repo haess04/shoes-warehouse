@@ -21,7 +21,7 @@ class Shoe(Base):
     __tablename__ = "shoes"
 
     id = Column(Integer, primary_key=True, index=True)
-    pallet_id = Column(Integer, ForeignKey("pallets.id", ondelete="CASCADE"), nullable=False)
+    pallet_id = Column(Integer, ForeignKey("pallets.id", ondelete="CASCADE"), nullable=False, index=True)
     internal_id = Column(String(100), unique=True, nullable=False, index=True)
     name = Column(String(255), nullable=False, index=True)
     description = Column(Text, nullable=True)
@@ -38,7 +38,9 @@ class ShoePhoto(Base):
     __tablename__ = "shoe_photos"
 
     id = Column(Integer, primary_key=True, index=True)
-    shoe_id = Column(Integer, ForeignKey("shoes.id", ondelete="CASCADE"), nullable=False)
+    # Not unique together with file_path: tools/photo_migrate.py keeps separate
+    # rows that spell one file differently and become identical after conversion.
+    shoe_id = Column(Integer, ForeignKey("shoes.id", ondelete="CASCADE"), nullable=False, index=True)
     file_path = Column(String(1000), nullable=False)
     sort_order = Column(Integer, nullable=False, default=0)
 

@@ -122,23 +122,23 @@
       <tr class="clickable-row" data-href="/pallets/{{ p.id }}" role="link" tabindex="0">
         <td data-label="Paleta / box"><a class="pallet-code" href="/pallets/{{ p.id }}">{{ p.code }}</a></td>
         <td data-label="Dostawa"><a href="/pallets/{{ p.id }}">{{ p.delivery_date }}</a></td>
-        <td data-label="Koszt zakupu"><a class="numeric" href="/pallets/{{ p.id }}">{{ "%.2f"|format(p.purchase_gross) }} zł</a></td>
+        <td data-label="Koszt zakupu"><a class="numeric" href="/pallets/{{ p.id }}">{{ (p.purchase_gross)|pln }} zł</a></td>
         <td class="return-cell">
           {% set return_data = pallet_returns[p.id] %}
           <a href="/pallets/{{ p.id }}" class="return-summary">
             <span>
-              Sprzedaż: <strong>{{ "%.2f"|format(return_data.sold_value) }} zł</strong>
+              Sprzedaż: <strong>{{ (return_data.sold_value)|pln }} zł</strong>
               <span class="return-separator">·</span>
               Sprzedano: <strong>{{ return_data.sold_count }}/{{ return_data.total_count }}</strong>
             </span>
-            <span class="return-percent">{{ "%.1f"|format(return_data.return_percent) }}%</span>
+            <span class="return-percent">{{ (return_data.return_percent)|decimal_comma }}%</span>
           </a>
           <div
             class="return-progress"
             role="progressbar"
             aria-label="Stan zwrócenia palety {{ p.code }}"
             aria-valuenow="{{ '%.1f'|format(return_data.bar_percent) }}"
-            aria-valuetext="{{ '%.1f'|format(return_data.return_percent) }} procent zwrotu kosztów"
+            aria-valuetext="{{ (return_data.return_percent)|decimal_comma }} procent zwrotu kosztów"
             aria-valuemin="0"
             aria-valuemax="100"
           >
@@ -181,7 +181,7 @@
   <section class="card sidebar-month">
     <span class="section-kicker">Sprzedaż w tym miesiącu</span>
     <h2>{{ monthly_statistics.current_label }}</h2>
-    <strong class="sidebar-amount">{{ '%.2f'|format(monthly_statistics.current.value) }} zł</strong>
+    <strong class="sidebar-amount">{{ (monthly_statistics.current.value)|pln }} zł</strong>
     <p>{{ monthly_statistics.current.count }} sprzedanych par</p>
   </section>
 </aside>
@@ -205,26 +205,26 @@
     <article class="metric-card metric-card-sales">
       <span class="metric-icon">{{ icon('trend') }}</span>
       <span class="metric-label">Przychód całkowity</span>
-      <strong class="metric-value">{{ "%.2f"|format(inventory_summary.total_sales_value) }} zł</strong>
+      <strong class="metric-value">{{ (inventory_summary.total_sales_value)|pln }} zł</strong>
       <span class="metric-detail">{{ inventory_summary.sold_shoes }} sprzedanych par</span>
     </article>
     <article class="metric-card metric-card-cost">
       <span class="metric-icon">{{ icon('wallet') }}</span>
       <span class="metric-label">Koszt wszystkich palet</span>
-      <strong class="metric-value">{{ "%.2f"|format(inventory_summary.total_purchase_cost) }} zł</strong>
+      <strong class="metric-value">{{ (inventory_summary.total_purchase_cost)|pln }} zł</strong>
       <span class="metric-detail">{{ pallets|length }} palet i boxów</span>
     </article>
     <article class="metric-card metric-card-return">
       <span class="metric-icon">{{ icon('percent') }}</span>
       <span class="metric-label">Globalny zwrot</span>
-      <strong class="metric-value">{{ "%.1f"|format(inventory_summary.global_return_percent) }}%</strong>
+      <strong class="metric-value">{{ (inventory_summary.global_return_percent)|decimal_comma }}%</strong>
       <span class="metric-detail">sprzedaż względem kosztów zakupu</span>
     </article>
     <article class="metric-card metric-card-stock">
       <span class="metric-icon">{{ icon('box') }}</span>
       <span class="metric-label">Sprzedana część magazynu</span>
       <strong class="metric-value">{{ inventory_summary.sold_shoes }}/{{ inventory_summary.total_shoes }}</strong>
-      <span class="metric-detail">{{ "%.1f"|format(inventory_summary.sold_share_percent) }}% sprzedanych · {{ inventory_summary.available_shoes }} dostępnych</span>
+      <span class="metric-detail">{{ (inventory_summary.sold_share_percent)|decimal_comma }}% sprzedanych · {{ inventory_summary.available_shoes }} dostępnych</span>
     </article>
   </div>
   </section>
@@ -254,7 +254,7 @@
             <small>{{ shoe.pallet.code }}</small>
           </span>
           <span class="top-sale-date">{{ shoe.sale_date or "—" }}</span>
-          <strong class="top-sale-price">{{ '%.2f'|format(analytics.top_prices[shoe.id]) }} zł</strong>
+          <strong class="top-sale-price">{{ (analytics.top_prices[shoe.id])|pln }} zł</strong>
         </a>
         {% endfor %}
       </div>
@@ -267,7 +267,7 @@
       <article class="dashboard-card financial-card {% if inventory_summary.financial_surplus >= 0 %}financial-positive{% else %}financial-negative{% endif %}">
         <span class="dashboard-kicker">Cała historia · względem kosztu zakupu</span>
         <h3>{% if inventory_summary.financial_surplus >= 0 %}Nadwyżka sprzedaży{% else %}Pozostało do zwrotu{% endif %}</h3>
-        <strong class="financial-value">{% if inventory_summary.financial_surplus >= 0 %}+{% endif %}{{ '%.2f'|format(inventory_summary.financial_surplus|abs) }} zł</strong>
+        <strong class="financial-value">{% if inventory_summary.financial_surplus >= 0 %}+{% endif %}{{ (inventory_summary.financial_surplus|abs)|pln }} zł</strong>
         <p>Przychód minus łączny koszt zakupu palet. To nie jest zysk netto — bez prowizji i innych kosztów.</p>
       </article>
     </div>

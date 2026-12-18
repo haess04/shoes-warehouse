@@ -1,6 +1,6 @@
 """Single-owner authentication, server-revocable sessions and durable throttling."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import timedelta
 import hashlib
 import os
@@ -32,6 +32,22 @@ def auth_db():
 
 def token_digest(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def ensure_auth_storage(path):
+    """Create the private account database and its tables if they are missing."""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(descriptor)
+    with closing(sqlite3.connect(path, timeout=10)) as connection, connection:
+        connection.executescript("""
+            CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK (id=1), password_hash TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS login_attempts (bucket TEXT PRIMARY KEY, window_started INTEGER NOT NULL, count INTEGER NOT NULL);
+        """)
 
 
 def owner_record():
@@ -69,6 +85,20 @@ def set_owner_password(password, *, initialize=False):
                    "ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash", (hashed,))
         db.execute("DELETE FROM auth_sessions")
         db.execute("DELETE FROM login_attempts")
+
+
+INIT_OWNER_PROMPT = {"prompt": "Hasło właściciela (min. 12 znaków)", "confirmation_prompt": "Powtórz hasło"}
+RESET_OWNER_PROMPT = {"prompt": "Nowe hasło właściciela (min. 12 znaków)", "confirmation_prompt": "Powtórz hasło"}
+
+
+def run_owner_command(password, *, initialize):
+    """Shared by `flask ... init-owner` and `python -m app.owner init-owner`."""
+    try:
+        set_owner_password(password, initialize=initialize)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo("Utworzono konto właściciela. Możesz uruchomić aplikację i zalogować się." if initialize
+               else "Zmieniono hasło. Wszystkie urządzenia zostały wylogowane.")
 
 
 def reserve_login_attempt():
@@ -146,7 +176,6 @@ def logout():
 def init_auth(app):
     if (app.config.get("AUTH_DISABLED") or app.config.get("WTF_CSRF_ENABLED") is False) and not app.testing:
         raise ValueError("Authentication and CSRF may only be disabled in isolated tests")
-    app.config["AUTH_DATABASE_PATH"] = app.config["DATA_ROOT"] / ".auth.sqlite3"
     app.config.setdefault("AUTH_SESSION_SECONDS", 12 * 60 * 60)
     app.config.setdefault("REMEMBER_SESSION_SECONDS", 30 * 24 * 60 * 60)
     app.config.setdefault("LOGIN_RATE_WINDOW", 5 * 60)
@@ -158,18 +187,7 @@ def init_auth(app):
     app.config.setdefault("WTF_CSRF_TIME_LIMIT", None)
     app.config.update(SESSION_REFRESH_EACH_REQUEST=False,
                       PERMANENT_SESSION_LIFETIME=timedelta(seconds=app.config["REMEMBER_SESSION_SECONDS"]))
-    try:
-        descriptor = os.open(app.config["AUTH_DATABASE_PATH"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        pass
-    else:
-        os.close(descriptor)
-    with app.app_context(), auth_db() as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK (id=1), password_hash TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS login_attempts (bucket TEXT PRIMARY KEY, window_started INTEGER NOT NULL, count INTEGER NOT NULL);
-        """)
+    ensure_auth_storage(app.config["AUTH_DATABASE_PATH"])
     app.register_blueprint(auth)
 
     @app.before_request
@@ -219,22 +237,16 @@ def init_auth(app):
         app.logger.exception("Authentication storage unavailable")
         return render_template("error.html", status=503, message="Magazyn jest chwilowo niedostępny. Sprawdź terminal aplikacji."), 503
 
+    # Kept for compatibility; they need the application stopped. `python -m
+    # app.owner` offers the same commands while the application is running.
     @app.cli.command("init-owner")
-    @click.password_option(prompt="Hasło właściciela (min. 12 znaków)", confirmation_prompt="Powtórz hasło")
+    @click.password_option(**INIT_OWNER_PROMPT)
     def init_owner(password):
         """Create the single owner locally. Never overwrites an existing account."""
-        try:
-            set_owner_password(password, initialize=True)
-        except ValueError as exc:
-            raise click.ClickException(str(exc)) from exc
-        click.echo("Utworzono konto właściciela. Możesz uruchomić aplikację i zalogować się.")
+        run_owner_command(password, initialize=True)
 
     @app.cli.command("reset-owner-password")
-    @click.password_option(prompt="Nowe hasło właściciela (min. 12 znaków)", confirmation_prompt="Powtórz hasło")
+    @click.password_option(**RESET_OWNER_PROMPT)
     def reset_owner(password):
         """Reset locally and revoke all sessions and remembered devices."""
-        try:
-            set_owner_password(password)
-        except ValueError as exc:
-            raise click.ClickException(str(exc)) from exc
-        click.echo("Zmieniono hasło. Wszystkie urządzenia zostały wylogowane.")
+        run_owner_command(password, initialize=False)

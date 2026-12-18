@@ -251,6 +251,83 @@ class ValidationMediaTests(unittest.TestCase):
         with self.app.app_context(), get_session() as session:
             self.assertEqual(session.query(ShoePhoto).count(), 1)
 
+    def photo_ids(self):
+        with self.app.app_context(), get_session() as session:
+            return [p.id for p in session.query(ShoePhoto).order_by(ShoePhoto.id)]
+
+    def delete_photo(self, photo_id, shoe_id=None):
+        return self.client.post(f"/shoes/{shoe_id or self.sid}/photos/{photo_id}/delete", follow_redirects=True)
+
+    def test_each_gallery_photo_has_a_confirmed_delete_form(self):
+        self.photo(registered=True)
+        html = self.client.get(f"/shoes/{self.sid}").get_data(as_text=True)
+        form = f'action="/shoes/{self.sid}/photos/{self.photo_ids()[0]}/delete" data-confirm="'
+        self.assertIn(form, html)
+
+    def test_deleted_photo_moves_to_trash_and_does_not_return_on_sync(self):
+        data = self.app.config["DATA_ROOT"]
+        path = self.photo(registered=True)
+        self.photo("PALETY/BOX_A/A001/2.jpg", registered=True)
+        response = self.delete_photo(self.photo_ids()[0])
+        self.assertIn("KOSZ_ZDJEC/PALETY/BOX_A/A001/1.jpg", response.get_data(as_text=True))
+        self.assertFalse(path.exists())
+        self.assertEqual((data / "KOSZ_ZDJEC/PALETY/BOX_A/A001/1.jpg").read_bytes(), b"test image")
+        self.client.post(f"/shoes/{self.sid}/photos/sync")
+        with self.app.app_context(), get_session() as session:
+            self.assertEqual([p.file_path for p in session.query(ShoePhoto)], ["PALETY/BOX_A/A001/2.jpg"])
+        # The trash is never served as a photo.
+        self.assertEqual(self.client.get("/media/KOSZ_ZDJEC/PALETY/BOX_A/A001/1.jpg").status_code, 404)
+
+    def test_trash_never_overwrites_an_earlier_deleted_photo(self):
+        data = self.app.config["DATA_ROOT"]
+        earlier = data / "KOSZ_ZDJEC/PALETY/BOX_A/A001/1.jpg"
+        earlier.parent.mkdir(parents=True)
+        earlier.write_bytes(b"earlier")
+        self.photo(registered=True)
+        self.delete_photo(self.photo_ids()[0])
+        self.assertEqual(earlier.read_bytes(), b"earlier")
+        self.assertEqual((earlier.parent / "1-2.jpg").read_bytes(), b"test image")
+
+    def test_photo_from_another_folder_is_only_unlinked(self):
+        outside = self.photo("PALETY/BOX_A/SHARED/1.jpg", registered=True)
+        response = self.delete_photo(self.photo_ids()[0])
+        self.assertIn("został na miejscu", response.get_data(as_text=True))
+        self.assertTrue(outside.exists())
+        self.assertEqual(self.photo_ids(), [])
+
+    def test_photo_shared_with_another_shoe_stays_in_its_folder(self):
+        path = self.photo(registered=True)
+        with self.app.app_context(), get_session() as session:
+            other = Shoe(pallet_id=self.pid, internal_id="A002", name="Other")
+            session.add(other)
+            session.flush()
+            session.add(ShoePhoto(shoe_id=other.id, file_path="PALETY/BOX_A/A001/1.jpg"))
+            session.commit()
+        response = self.delete_photo(self.photo_ids()[0])
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("przypisane także do innego buta", response.get_data(as_text=True))
+        self.assertTrue(path.exists())
+        self.assertEqual(len(self.photo_ids()), 2)
+
+    def test_photo_of_another_shoe_cannot_be_deleted_through_this_shoe(self):
+        self.photo(registered=True)
+        with self.app.app_context(), get_session() as session:
+            other = Shoe(pallet_id=self.pid, internal_id="A002", name="Other")
+            session.add(other)
+            session.commit()
+            other_id = other.id
+        self.assertEqual(self.delete_photo(self.photo_ids()[0], shoe_id=other_id).status_code, 404)
+        self.assertEqual(len(self.photo_ids()), 1)
+
+    def test_failed_move_keeps_the_file_for_the_next_sync(self):
+        path = self.photo(registered=True)
+        with self.assertLogs(self.app.logger, level="ERROR"), patch("app.main.os.rename", side_effect=PermissionError("in use")):
+            response = self.delete_photo(self.photo_ids()[0])
+        self.assertIn("wróci przy następnej synchronizacji", response.get_data(as_text=True))
+        self.assertTrue(path.exists())
+        self.client.post(f"/shoes/{self.sid}/photos/sync")
+        self.assertEqual(len(self.photo_ids()), 1)
+
     def test_error_content_is_escaped(self):
         response = self.client.post(f"/pallets/{self.pid}/shoes", data={"internal_id": "", "name": '<script>alert("x")</script>'})
         html = response.get_data(as_text=True)

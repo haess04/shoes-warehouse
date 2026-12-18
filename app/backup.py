@@ -28,6 +28,7 @@ KEEP_RECENT = 10          # newest copies of any kind
 KEEP_DAILY_DAYS = 14      # newest copy of each day
 KEEP_MONTHLY = 12         # newest copy of each month
 KEEP_PRE_DELETE_DAYS = 90 # copies made right before deleting a pallet
+AUTH_COPY = "auth-latest.sqlite3"  # one rolling copy of the account database
 
 
 class BackupError(RuntimeError):
@@ -101,27 +102,50 @@ def _new_name(directory: Path, reason: str) -> Path:
     return candidate
 
 
-def create_backup(app, reason: str) -> Path:
+def _online_copy(source: Path, directory: Path, prefix: str) -> Path:
+    """A consistent, verified and flushed copy of a live SQLite file, as a temporary file."""
+    descriptor, temporary = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=directory)
+    os.close(descriptor)
+    temporary = Path(temporary)
+    try:
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as src, \
+                closing(sqlite3.connect(temporary)) as dst:
+            src.backup(dst)
+            if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise BackupError("Kopia nie przeszła kontroli integralności bazy.")
+        with open(temporary, "rb+") as stream:
+            os.fsync(stream.fileno())
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return temporary
+
+
+def _copy_auth(app, directory: Path):
+    """Refresh the single copy of the password and sessions database."""
+    source = app.config["AUTH_DATABASE_PATH"]
+    if source.exists():
+        temporary = _online_copy(source, directory, ".auth-")
+        try:
+            os.replace(temporary, directory / AUTH_COPY)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def create_backup(app, reason: str) -> Path | None:
     """Copy, verify and publish one backup. Raises BackupError on any failure."""
     if reason not in REASONS:
         raise ValueError(reason)
     state = app.extensions["inventory_backup"]
     directory = app.config["BACKUP_DIR"]
     source = app.config["DATABASE_PATH"]
+    if not source.exists():
+        return None  # A new installation: nothing to copy yet.
     with state["lock"]:
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            descriptor, temporary = tempfile.mkstemp(prefix=".inventory-", suffix=".tmp", dir=directory)
-            os.close(descriptor)
-            temporary = Path(temporary)
+            temporary = _online_copy(source, directory, ".inventory-")
             try:
-                with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as src, \
-                        closing(sqlite3.connect(temporary)) as dst:
-                    src.backup(dst)
-                    if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                        raise BackupError("Kopia nie przeszła kontroli integralności bazy.")
-                with open(temporary, "rb+") as stream:
-                    os.fsync(stream.fileno())
                 newest = entries(directory)
                 # Routine copies of an unchanged database add nothing new.
                 if reason in {"startup", "auto"} and newest and digest(newest[0].path) == digest(temporary):
@@ -130,8 +154,8 @@ def create_backup(app, reason: str) -> Path:
                     target = _new_name(directory, reason)
                     os.rename(temporary, target)
             finally:
-                if temporary.exists():
-                    temporary.unlink()
+                temporary.unlink(missing_ok=True)
+            _copy_auth(app, directory)
             prune(directory)
         except BackupError as exc:
             state["last_error"] = str(exc)

@@ -1,5 +1,43 @@
 # Magazynier — notatka techniczna
 
+## Aktualizacja: porządki i stabilność
+
+- Usuwanie zdjęcia: `POST /shoes/<shoe_id>/photos/<photo_id>/delete` (zastępuje
+  nieużywaną trasę `/shoe-photos/<id>/delete`, która nie miała przycisku). Plik z
+  folderu, który czyta synchronizacja (`shoe_photo_folder()`), trafia do
+  `KOSZ_ZDJEC/<ta sama ścieżka względna>` przez `os.rename` bez nadpisywania
+  (`-2`, `-3`… przy kolizji). Najpierw commit w bazie, potem przeniesienie: gdy
+  przeniesienie się nie uda, plik zostaje w folderze i wraca przy synchronizacji.
+  Plik spoza folderu buta jest tylko odpinany; plik współdzielony z innym butem
+  daje 422 bez zmian. `KOSZ_ZDJEC/` leży poza `PALETY/`, więc `/media` go nie serwuje.
+- `app/owner.py`: `python -m app.owner init-owner|reset-owner-password` buduje
+  minimalną aplikację Flask tylko ze ścieżkami i otwiera wyłącznie `.auth.sqlite3`
+  (`ensure_auth_storage()`), bez blokady `.photo-offline.lock`, bazy i zdjęć —
+  działa przy włączonej aplikacji. Polecenia `flask ... init-owner` zostały dla
+  zgodności i współdzielą `run_owner_command()`. `AUTH_DATABASE_PATH` ustawia
+  teraz `configure_paths()`.
+- Baza: indeksy `ix_shoes_pallet_id` i `ix_shoe_photos_shoe_id`; starsze bazy
+  dostają je w `add_missing_indexes()` (create_all pomija istniejące tabele).
+  Każde połączenie SQLAlchemy włącza `PRAGMA foreign_keys=ON`. Para
+  (`shoe_id`, `file_path`) celowo nie jest unikalna: `tools/photo_migrate.py`
+  zachowuje osobne wiersze z różnym zapisem tego samego pliku (`/` i `\`,
+  wielkość liter), które po konwersji mają identyczną ścieżkę. Duplikaty blokują
+  formularz dodawania ścieżki i logika synchronizacji.
+- Kopie: startowa kopia powstaje przed `init_database()`, czyli przed zmianą
+  schematu. Bez pliku bazy (nowa instalacja) kopia jest pomijana; pierwsza
+  powstaje po pierwszym zapisie. Każda kopia odświeża też `auth-latest.sqlite3`
+  (online backup API, `os.replace`); rotacja jej nie dotyczy.
+- `python -m app.main` serwuje przez Waitress (8 wątków, port 5000); bez pakietu
+  awaryjnie startuje `app.run()`.
+- `app/formatting.py`: filtry Jinja `pln` („1 250,50”, twarda spacja, zaokrąglenie
+  połówkowe w górę przez Decimal) i `decimal_comma`. Wartości pól formularzy
+  i atrybuty ARIA z liczbami zostają w zapisie z kropką.
+- Inspektor: powiązania zdjęć po 200 na stronę (`photos_page`), wyszukiwanie po
+  stronie serwera (`photos_q`: wszystkie słowa w ścieżce albo ID buta). Palety
+  i buty pozostają pełne, z filtrem w przeglądarce.
+- Testy: `tests/test_formatting.py` oraz nowe przypadki w `test_validation_media.py`,
+  `test_auth.py`, `test_foundation.py`, `test_backup.py` i `test_material_ui.py`.
+
 ## Aktualizacja: bezpieczna sprzedaż, podglądy zdjęć, CSRF i kopie bazy
 
 - `toggle_shoe_status()` wymaga pola `target_status` (`sold` lub `available`).
@@ -235,57 +273,41 @@ Główne technologie:
 
 ```text
 app/
-  __init__.py
-  database.py
-  main.py
-  models.py
-  static/
-    favicon.svg
-    styles.css
-  templates/
-    base.html
-    db_inspector.html
-    home.html
-    pallet_detail.html
-    shoe_detail.html
-README.md
-requirements.txt
-.gitignore
+  __init__.py      # create_app(): ścieżki, blokada, sesja, kopie, baza, logowanie
+  main.py          # Blueprint "inventory": trasy, formularze, synchronizacja zdjęć
+  auth.py          # konto właściciela, sesje, limity logowania, CSRF
+  owner.py         # polecenia konta działające przy włączonej aplikacji
+  analytics.py     # obliczenia sprzedaży i wykresu (Decimal)
+  backup.py        # kopie zapasowe bazy i ich rotacja
+  media.py         # bezpieczne ścieżki zdjęć i podglądy WebP
+  formatting.py    # polski zapis kwot i liczb
+  validation.py    # walidacja i form_handler()
+  config.py        # ścieżki danych i klucz sesji
+  database.py      # silnik SQLite, migracje zgodności, get_session()
+  models.py        # Pallet, Shoe, ShoePhoto
+  static/          # styles.css, app-ui.js, favicon.svg
+  templates/       # szablony Jinja2
+tools/             # narzędzia offline: audyt, archiwum i migracja zdjęć
+tests/             # unittest na danych tymczasowych, opcjonalnie Playwright
 ```
-
-- `app/main.py` — aplikacja Flask, trasy, formularze, statystyki i synchronizacja zdjęć.
-- `app/database.py` — silnik SQLite, baza modeli i fabryka sesji.
-- `app/models.py` — modele ORM.
-- `app/templates/` — strony renderowane przez Jinja2.
-- `app/static/styles.css` — wspólny wygląd i responsywność.
-- `requirements.txt` — zależności Pythona.
 
 ## 3. Uruchomienie aplikacji
 
-Aplikacja jest tworzona w `app/main.py`:
-
-```python
-app = Flask(__name__, static_folder="static", template_folder="templates")
-```
-
-Uruchomienie:
+Aplikację buduje fabryka `create_app()` w `app/__init__.py`. Uruchomienie:
 
 ```powershell
 python -m app.main
 ```
 
-Domyślnie serwer developerski działa pod `http://localhost:5000`.
+Serwer Waitress działa pod `http://localhost:5000` (oraz pod adresem komputera
+w sieci lokalnej). Bez pakietu `waitress` startuje awaryjnie serwer testowy Flaska.
 
 ## 4. Warstwa bazy danych
 
-SQLite przechowuje dane w lokalnym pliku `inventory.db`. SQLAlchemy tworzy silnik i sesje:
-
-```python
-engine = create_engine(
-    "sqlite:///./inventory.db",
-    connect_args={"check_same_thread": False},
-)
-```
+SQLite przechowuje dane w pliku `inventory.db` w katalogu danych (`DATA_ROOT`,
+domyślnie katalog projektu). `init_database()` tworzy silnik dla tej ścieżki,
+włącza na każdym połączeniu `PRAGMA foreign_keys=ON` i uzupełnia starsze bazy
+o brakujące kolumny i indeksy.
 
 Helper `get_session()` jest context managerem. Zapewnia zamknięcie sesji po obsłużeniu operacji:
 
@@ -337,7 +359,7 @@ Pallet 1 ---- wiele Shoe 1 ---- wiele ShoePhoto
 
 ## 6. Kompatybilność schematu
 
-Przy starcie `Base.metadata.create_all(bind=engine)` tworzy brakujące tabele. Funkcja `ensure_schema_compatibility()` sprawdza przez `PRAGMA table_info(shoes)`, czy starsza baza ma pola sprzedaży, i w razie potrzeby dodaje je przez `ALTER TABLE`.
+Przy starcie `Base.metadata.create_all(bind=engine)` tworzy brakujące tabele. `init_database()` sprawdza przez `PRAGMA table_info(shoes)`, czy starsza baza ma pola sprzedaży, i w razie potrzeby dodaje je przez `ALTER TABLE`, a `add_missing_indexes()` dodaje indeksy, których `create_all()` nie tworzy w istniejących tabelach. Kopia startowa powstaje wcześniej, więc zawsze jest kopia sprzed takiej zmiany.
 
 Wycofane funkcje nie są usuwane z istniejącej bazy destrukcyjnie. Stare, nieużywane kolumny lub tabele mogą pozostać w prywatnym pliku SQLite, ale ORM ich nie mapuje. Pozwala to zachować dane i uniknąć ryzyka uszkodzenia bazy.
 
@@ -399,7 +421,7 @@ Pliki są przechowywane poza bazą:
 PALETY/<KOD_PALETY>/<ID_BUTA>/zdjecie.jpg
 ```
 
-Synchronizacja przegląda katalog buta i tworzy rekordy `ShoePhoto`. Trasa `/media/<path:rel_path>` udostępnia obraz, a `safe_abs_from_rel()` sprawdza, czy wynikowa ścieżka nadal znajduje się wewnątrz katalogu `PALETY`. To zabezpiecza przed path traversal.
+Synchronizacja przegląda katalog buta i tworzy rekordy `ShoePhoto`. Trasa `/media/<path:rel_path>` udostępnia obraz, a `safe_media_path()` sprawdza, czy wynikowa ścieżka nadal znajduje się wewnątrz katalogu `PALETY` (albo jest zarejestrowanym starszym plikiem). To zabezpiecza przed path traversal. Usunięte w aplikacji zdjęcia trafiają do `KOSZ_ZDJEC/`, poza zasięgiem synchronizacji i `/media`.
 
 Galeria szczegółów używa lightboxa w vanilla JavaScript. Kliknięcie miniatury otwiera obraz nad stroną. Podgląd można zamknąć przyciskiem, kliknięciem tła lub klawiszem Escape. CSS ogranicza obraz do rozmiaru okna i blokuje przewijanie strony w tle.
 
@@ -422,14 +444,14 @@ Jinja2 obsługuje pętle, warunki i bezpieczne wstawianie wartości. JavaScript 
 
 - `inventory.db`,
 - `PALETY/`,
-- `.thumb_cache/`,
+- `.thumb_cache/`, `KOSZ_ZDJEC/`, `backups/` i `magazynier.ini`,
 - `.env`,
 - środowiska wirtualne i cache Pythona.
 
 Kod nie zawiera prawdziwych haseł ani kluczy użytkownika. Aplikacja ma logowanie,
 serwerowo unieważniane sesje i CSRF; prywatne dane dostępu powstają lokalnie.
-Nadal nie należy wystawiać jej bezpośrednio do Internetu: brakuje skonfigurowanego
-szyfrowania transportu, produkcyjnego serwera WSGI i automatycznych kopii.
+Działa na serwerze Waitress i sama robi kopie bazy, ale nadal nie należy wystawiać
+jej bezpośrednio do Internetu: brakuje skonfigurowanego szyfrowania transportu.
 
 ## 12. Wzorce, których można się nauczyć
 
@@ -444,11 +466,14 @@ szyfrowania transportu, produkcyjnego serwera WSGI i automatycznych kopii.
 
 ## 13. Możliwe dalsze ulepszenia
 
-- logowanie i role użytkowników,
-- ochrona CSRF,
-- testy automatyczne pytest,
-- migracje Alembic,
-- konfiguracja przez zmienne środowiskowe,
-- upload i obróbka zdjęć z poziomu formularza,
-- historia zmian statusów i cen,
-- backup bazy z poziomu aplikacji.
+Zrobione wcześniej: logowanie i CSRF, testy automatyczne, automatyczne kopie bazy,
+podglądy zdjęć, serwer Waitress. Kolejne kandydaty:
+
+- kwoty w groszach (liczby całkowite) razem z zyskiem netto: prowizja, wysyłka, kanał,
+- zdjęcia robione telefonem prosto na karcie buta i etykiety z kodem QR,
+- rozmiar i marka jako osobne pola, wyszukiwanie bez polskich znaków,
+- eksport sprzedaży do CSV lub Excela,
+- kosz dla palet i butów oraz historia zmian statusów i cen,
+- migracje Alembic zamiast ręcznych poprawek schematu,
+- dostęp spoza domu przez szyfrowany tunel (np. Tailscale),
+- automatyczne testy na GitHubie.

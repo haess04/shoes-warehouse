@@ -234,7 +234,7 @@ class AnalyticsViewTests(unittest.TestCase):
         self.assertIn('data-chart-period="week"', html)
         self.assertIn('Przychód w czasie', html)
         self.assertIn('Pokaż dane wykresu w tabeli', html)
-        self.assertIn('24.11.2026: 125.00 zł', html)
+        self.assertIn('24.11.2026: 125,00 zł', html)
 
     def test_period_links_keep_search_and_search_keeps_period(self):
         html = self.client.get("/?period=week&shoe_q=Analytics").get_data(as_text=True)
@@ -247,7 +247,7 @@ class AnalyticsViewTests(unittest.TestCase):
         for period in ("today", "week", "month", "all"):
             with self.subTest(period=period):
                 html = self.client.get(f"/?period={period}").get_data(as_text=True)
-                self.assertIn('1075.00 zł', html)
+                self.assertIn('1\xa0075,00 zł', html)  # Polish: no-break space, comma
                 self.assertIn('Cała historia', html)
 
     def test_old_all_month_comparison_removed(self):

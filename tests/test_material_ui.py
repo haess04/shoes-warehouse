@@ -8,7 +8,7 @@ import unittest
 
 from app import create_app
 from app.database import get_session
-from app.models import Pallet, Shoe
+from app.models import Pallet, Shoe, ShoePhoto
 
 
 class DetailsParser(HTMLParser):
@@ -137,6 +137,48 @@ class MaterialUITests(unittest.TestCase):
         self.assertIn(f'href="/pallets/{pid}"', html)
         self.assertIn(f'href="/shoes/{sid}"', html)
         self.assertIn('data-filter-table="table-shoes"', html)
+
+    def add_photo_links(self, shoe_id, count, folder="PALETY/BOX_UI/UI001"):
+        with self.app.app_context(), get_session() as session:
+            session.add_all(ShoePhoto(shoe_id=shoe_id, file_path=f"{folder}/{n:04d}.jpg", sort_order=n)
+                            for n in range(count))
+            session.commit()
+
+    def inspector_photo_paths(self, query=""):
+        html = self.client.get("/db-inspector" + query).get_data(as_text=True)
+        return html, re.findall(r'<td class="photo-path">([^<]+)</td>', html)
+
+    def test_inspector_pages_photo_links(self):
+        _, sid = self.seed_product()
+        self.add_photo_links(sid, 450)
+        html, paths = self.inspector_photo_paths()
+        self.assertEqual(len(paths), 200)
+        self.assertIn("Łącznie: 450", html)
+        self.assertIn("Rekordy 1–200 z 450 · strona 1 z 3", html)
+        self.assertIn('href="/db-inspector?photos_page=2#inspector-photos"', html)
+        self.assertNotIn('rel="prev"', html)
+        html, paths = self.inspector_photo_paths("?photos_page=3")
+        self.assertEqual(len(paths), 50)
+        self.assertNotIn('rel="next"', html)
+        for page in ("99", "0", "abc"):
+            with self.subTest(page=page):
+                html, paths = self.inspector_photo_paths(f"?photos_page={page}")
+                self.assertEqual(len(paths), 50 if page == "99" else 200)
+
+    def test_inspector_searches_photo_links_on_the_server(self):
+        _, sid = self.seed_product()
+        self.add_photo_links(sid, 3)
+        self.add_photo_links(sid, 2, folder="PALETY/BOX_UI/50%_off")
+        html, paths = self.inspector_photo_paths("?photos_q=50%25_off")
+        self.assertEqual(paths, ["PALETY/BOX_UI/50%_off/0000.jpg", "PALETY/BOX_UI/50%_off/0001.jpg"])
+        self.assertIn('value="50%_off"', html)
+        self.assertIn("z 2 pasujących", html)
+        html, paths = self.inspector_photo_paths(f"?photos_q={sid}")
+        self.assertEqual(len(paths), 5)
+        html, paths = self.inspector_photo_paths("?photos_q=" + "9" * 40)
+        self.assertEqual(paths, [])
+        self.assertIn("Brak pasujących powiązań", html)
+        self.assertNotIn('method="post"', html)
 
     def test_gallery_dialog_has_navigation_and_error_state(self):
         _, sid = self.seed_product()

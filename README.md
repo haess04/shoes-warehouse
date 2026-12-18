@@ -12,7 +12,7 @@ Lokalna aplikacja webowa do zarządzania magazynem butów przechowywanych w pale
 - oznaczanie buta jako dostępny/sprzedany,
 - zapisywanie ceny i daty sprzedaży,
 - synchronizacja zdjęć z lokalnej struktury katalogów,
-- galeria zdjęć produktu z powiększaniem po kliknięciu,
+- galeria zdjęć produktu z powiększaniem po kliknięciu i usuwaniem pojedynczych zdjęć do kosza,
 - dashboard sprzedaży, kosztów i stanu magazynu,
 - prosty inspektor bazy danych.
 
@@ -134,7 +134,11 @@ Trzecia partia zamyka podstawowy redesign:
 - bez JavaScriptu przyciski operacji wymagających potwierdzenia są ukryte,
   pozostałe formularze działają, a zdjęcia otwierają się przez zwykłe linki;
 - inspektor pokazuje podsumowania, odnośniki do rekordów, przewijane klawiaturą
-  tabele i filtry lokalne; filtry nie zmieniają rekordów ani statystyk;
+  tabele i filtry lokalne palet oraz butów; powiązania zdjęć (dziesiątki tysięcy)
+  są dzielone na strony po 200 i wyszukiwane po fragmencie ścieżki lub ID buta;
+  filtry nie zmieniają rekordów ani statystyk;
+- kwoty i procenty mają polski zapis („1 250,50 zł”, „12,5%”); pola formularzy
+  przyjmują kwoty z przecinkiem albo kropką, jak dotąd;
 - strony błędów zawierają instrukcję powrotu i nie zachęcają do ponawiania zapisu
   bez sprawdzenia aktualnego stanu.
 
@@ -199,6 +203,8 @@ app/
   __init__.py          # fabryka aplikacji create_app()
   main.py              # trasy HTTP magazynu
   auth.py              # konto właściciela, sesje, limity logowania, CSRF
+  owner.py             # polecenia konta właściciela (działają przy włączonej aplikacji)
+  formatting.py        # polski zapis kwot i liczb
   analytics.py         # obliczenia sprzedaży i wykresu
   backup.py            # automatyczne kopie bazy i ich rotacja
   media.py             # bezpieczny dostęp do zdjęć i podglądy WebP
@@ -219,6 +225,8 @@ inventory.db           # lokalna baza SQLite
 PALETY/                # prywatne zdjęcia produktów
 .thumb_cache/          # lokalny cache podglądów zdjęć
 backups/               # automatyczne kopie bazy (domyślna lokalizacja)
+KOSZ_ZDJEC/            # zdjęcia usunięte w aplikacji (do przywrócenia)
+magazynier.ini         # lokalne ustawienia, np. folder kopii zapasowych
 ```
 
 Te ścieżki są ignorowane przez `.gitignore`.
@@ -241,7 +249,7 @@ pip install -r requirements.txt
 3. Przy pierwszym uruchomieniu utwórz konto właściciela lokalnie w terminalu:
 
 ```powershell
-python -m flask --app app:create_app init-owner
+python -m app.owner init-owner
 ```
 
 Podaj hasło dwukrotnie (minimum 12 znaków). Znaki nie będą wyświetlane podczas
@@ -253,6 +261,10 @@ Polecenie nie nadpisuje istniejącego konta i nie usuwa danych magazynu.
 ```powershell
 python -m app.main
 ```
+
+Aplikację obsługuje serwer Waitress (z `requirements.txt`), który bez problemu
+obsłuży jednocześnie komputer i telefon. Bez zainstalowanego Waitress uruchomi się
+awaryjnie serwer testowy Flaska — terminal o tym poinformuje.
 
 5. Otwórz w przeglądarce i zaloguj się ustawionym hasłem:
 
@@ -285,7 +297,7 @@ http://localhost:5000
 - Dane dostępu są oddzielone od magazynu: `.auth.sqlite3` przechowuje skrót hasła,
   skróty losowych tokenów sesji i liczniki prób. `.session-key` podpisuje ciasteczka.
   Oba pliki są prywatne i ignorowane przez Git, również pliki dziennika SQLite.
-- Normalne uruchomienie nie włącza debuggera. Waitress pozostaje osobnym etapem;
+- Normalne uruchomienie nie włącza debuggera i korzysta z serwera Waitress;
   automatyczne kopie bazy opisano w sekcji „Kopie zapasowe bazy”.
 
 ### Kopie zapasowe bazy
@@ -317,6 +329,13 @@ folder = D:\Magazynier-kopie
   Starsze kopie są usuwane; inne pliki w folderze nie są nigdy ruszane.
 - Kopiowana jest tylko baza magazynu. Zdjęcia, `.auth.sqlite3` i `.session-key`
   nie trafiają do kopii (hasło odtworzysz poleceniem resetu).
+- Przy każdej kopii w tym samym folderze odświeżana jest też jedna kopia bazy
+  konta właściciela: `auth-latest.sqlite3` (skrót hasła i sesje). Rotacja jej
+  nie usuwa. Utracone hasło łatwiej jednak ustawić od nowa poleceniem
+  `reset-owner-password` niż odtwarzać z kopii.
+- Pierwsza kopia nowej instalacji powstaje po pierwszym zapisie danych. Przy
+  starcie kopia powstaje, zanim aplikacja zaktualizuje strukturę bazy, więc zawsze
+  istnieje kopia sprzed aktualizacji.
 - Stan kopii (ostatnia kopia, folder, rozmiar, ewentualny błąd) widać w Inspektorze.
 - Przywracanie: zatrzymaj aplikację, zmień nazwę obecnego `inventory.db`
   (np. na `inventory-przed-przywroceniem.db`), skopiuj wybraną kopię jako
@@ -325,8 +344,14 @@ folder = D:\Magazynier-kopie
 Reset zapomnianego hasła (wyłącznie lokalnie na komputerze z magazynem):
 
 ```powershell
-python -m flask --app app:create_app reset-owner-password
+python -m app.owner reset-owner-password
 ```
+
+Polecenia `python -m app.owner` dotykają tylko pliku konta `.auth.sqlite3`, więc
+działają także wtedy, gdy aplikacja jest włączona — reset od razu wylogowuje
+wszystkie urządzenia. Starsze polecenia `python -m flask --app app:create_app
+init-owner` i `reset-owner-password` nadal działają, ale tylko przy wyłączonej
+aplikacji.
 
 Reset zachowuje produkty, sprzedaż i zdjęcia, ale wylogowuje wszystkie urządzenia
 i zeruje limit prób. Nie usuwaj bazy konta jako sposobu resetowania hasła.
@@ -340,7 +365,8 @@ Domyślna baza i zdjęcia są odnajdywane względem katalogu projektu, nie bież
 katalogu terminala. Istniejące dane nie są przenoszone. Dotychczasowe uruchomienie
 `python -m app.main` oraz `python app/main.py` pozostają dostępne.
 
-Aplikację można również utworzyć przez fabrykę `app.create_app()`; alternatywny start:
+Aplikację można również utworzyć przez fabrykę `app.create_app()`; alternatywny start
+(serwer testowy Flaska, bez Waitress — do diagnostyki):
 
 ```powershell
 python -m flask --app app:create_app run --host 0.0.0.0
@@ -401,6 +427,14 @@ PALETY/PALETA_A/A001/zdjecie1.jpg
 
 Następnie w aplikacji można użyć przycisku synchronizacji zdjęć dla jednego buta albo całej palety.
 
+Złe zdjęcie usuniesz przyciskiem kosza pod zdjęciem w galerii produktu (z potwierdzeniem).
+Plik nie znika: trafia do folderu `KOSZ_ZDJEC/` z tą samą ścieżką co wcześniej, np.
+`KOSZ_ZDJEC/PALETY/PALETA_A/A001/zdjecie1.jpg`, bo zostawiony w folderze buta
+wróciłby przy następnej synchronizacji. Aby przywrócić zdjęcie, przenieś plik z powrotem
+do folderu buta i zsynchronizuj zdjęcia. Kosz nigdy nie nadpisuje wcześniej usuniętego
+pliku o tej samej nazwie i nie jest dostępny przez aplikację; opróżniasz go ręcznie.
+Zdjęcie przypisane ręcznie spoza folderu buta jest tylko odpinane, a plik zostaje na miejscu.
+
 Listy produktów i galeria pokazują lekkie podglądy WebP (240 px po krótszym boku
 dla miniatur, 960 px po dłuższym w galerii), tworzone przy pierwszym wyświetleniu
 w ignorowanym katalogu `.thumb_cache/`. Oryginały nie są zmieniane, a powiększenie
@@ -418,6 +452,7 @@ Repozytorium zostało przygotowane tak, aby nie wysyłać na GitHub prywatnych d
 - baza `inventory.db` jest ignorowana,
 - katalog `PALETY/` ze zdjęciami jest ignorowany,
 - katalog `.thumb_cache/` jest ignorowany,
+- kosz zdjęć `KOSZ_ZDJEC/`, kopie `backups/` i lokalny `magazynier.ini` są ignorowane,
 - pliki `.env` są ignorowane,
 - `.auth.sqlite3` z danymi dostępu i `.session-key` z kluczem sesji są ignorowane,
 - lokalne środowiska wirtualne są ignorowane,
@@ -430,6 +465,6 @@ W obecnym kodzie nie ma kluczy API, tokenów ani haseł. Konfiguracja bazy wskaz
 Aplikacja jest lokalnym narzędziem magazynowym z logowaniem i CSRF, nie gotowym
 publicznym serwisem. HTTP w LAN nie szyfruje hasła ani ciasteczek. Nie wystawiaj
 portu 5000 do Internetu, nie uruchamiaj debuggera i ogranicz Zaporę Windows do
-zaufanej sieci. Dostęp zdalny, HTTPS i produkcyjny serwer WSGI wymagają osobnej
-konfiguracji. Przy HTTPS należy włączyć SESSION_COOKIE_SECURE. Automatyczne kopie
+zaufanej sieci. Aplikacja działa na serwerze Waitress; dostęp zdalny i HTTPS
+wymagają osobnej konfiguracji. Przy HTTPS należy włączyć SESSION_COOKIE_SECURE. Automatyczne kopie
 bazy działają od razu; warto tylko wskazać im drugi dysk w `magazynier.ini`.

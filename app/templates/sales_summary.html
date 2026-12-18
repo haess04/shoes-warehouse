@@ -8,15 +8,15 @@
     {% endfor %}
   </nav>
   <div class="sales-kpi-grid">
-    <div class="sales-kpi sales-kpi-primary"><span>Przychód</span><strong id="period-revenue">{{ '%.2f'|format(analytics.current.revenue) }} <small>zł</small></strong><small>Suma {{ analytics.current.priced_count }} zapisanych cen</small></div>
+    <div class="sales-kpi sales-kpi-primary"><span>Przychód</span><strong id="period-revenue">{{ (analytics.current.revenue)|pln }} <small>zł</small></strong><small>Suma {{ analytics.current.priced_count }} zapisanych cen</small></div>
     <div class="sales-kpi"><span>Sprzedane pary</span><strong id="period-count">{{ analytics.current.count }}</strong><small>Według aktualnego statusu i dat sprzedaży</small></div>
-    <div class="sales-kpi"><span>Średnia cena</span><strong id="period-average">{% if analytics.current.average is not none %}{{ '%.2f'|format(analytics.current.average) }} <small>zł</small>{% else %}—{% endif %}</strong><small>Tylko pary z poprawną ceną</small></div>
-    <div class="sales-kpi"><span>Mediana ceny</span><strong id="period-median">{% if analytics.current.median is not none %}{{ '%.2f'|format(analytics.current.median) }} <small>zł</small>{% else %}—{% endif %}</strong><small>Środkowa cena sprzedaży</small></div>
+    <div class="sales-kpi"><span>Średnia cena</span><strong id="period-average">{% if analytics.current.average is not none %}{{ (analytics.current.average)|pln }} <small>zł</small>{% else %}—{% endif %}</strong><small>Tylko pary z poprawną ceną</small></div>
+    <div class="sales-kpi"><span>Mediana ceny</span><strong id="period-median">{% if analytics.current.median is not none %}{{ (analytics.current.median)|pln }} <small>zł</small>{% else %}—{% endif %}</strong><small>Środkowa cena sprzedaży</small></div>
   </div>
   {% if analytics.comparison %}
   <div class="sales-comparison">
-    <div><span class="section-kicker">{{ analytics.period.comparison_label }}</span><p>{{ analytics.period.previous_start.strftime('%d.%m.%Y') }} – {{ analytics.period.previous_end.strftime('%d.%m.%Y') }}</p><small>{{ '%.2f'|format(analytics.previous.revenue) }} zł · {{ analytics.previous.count }} par</small></div>
-    <div class="sales-change"><strong class="{% if analytics.comparison.revenue_delta > 0 %}change-positive{% elif analytics.comparison.revenue_delta < 0 %}change-negative{% endif %}">{{ '%+.2f'|format(analytics.comparison.revenue_delta) }} zł</strong><span>{{ '%+d'|format(analytics.comparison.count_delta) }} par względem poprzedniego okresu</span>{% if analytics.comparison.revenue_percent is not none %}<small>{{ '%+.1f'|format(analytics.comparison.revenue_percent) }}% przychodu</small>{% else %}<small>Brak podstawy do zmiany procentowej — wcześniej 0 zł.</small>{% endif %}</div>
+    <div><span class="section-kicker">{{ analytics.period.comparison_label }}</span><p>{{ analytics.period.previous_start.strftime('%d.%m.%Y') }} – {{ analytics.period.previous_end.strftime('%d.%m.%Y') }}</p><small>{{ (analytics.previous.revenue)|pln }} zł · {{ analytics.previous.count }} par</small></div>
+    <div class="sales-change"><strong class="{% if analytics.comparison.revenue_delta > 0 %}change-positive{% elif analytics.comparison.revenue_delta < 0 %}change-negative{% endif %}">{{ (analytics.comparison.revenue_delta)|pln(sign=True) }} zł</strong><span>{{ '%+d'|format(analytics.comparison.count_delta) }} par względem poprzedniego okresu</span>{% if analytics.comparison.revenue_percent is not none %}<small>{{ (analytics.comparison.revenue_percent)|decimal_comma(sign=True) }}% przychodu</small>{% else %}<small>Brak podstawy do zmiany procentowej — wcześniej 0 zł.</small>{% endif %}</div>
   </div>
   {% elif analytics.period.key == 'today' %}<p class="analytics-note">Widok dnia bez porównania dzień do dnia — sprzedaże mogą być uzupełniane zbiorczo. Do porównań wybierz 7 dni lub miesiąc.</p>
   {% else %}<p class="analytics-note">Całość nie ma poprzedniego okresu do porównania.</p>{% endif %}

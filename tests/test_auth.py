@@ -313,6 +313,26 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(self.login(password=new).status_code, 303)
 
+    def test_owner_module_works_while_the_application_holds_the_data_lock(self):
+        from click.testing import CliRunner
+        from app.owner import cli
+
+        def owner(*args, password):
+            return CliRunner().invoke(cli, ['--data-root', str(self.root), *args], input=f'{password}\n{password}\n')
+
+        # self.app is running for this data root and holds its exclusive lock.
+        result = owner('init-owner', password=self.password)
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertNotIn(self.password, result.output)
+        self.assertEqual(self.login().status_code, 303)
+        self.assertNotEqual(owner('init-owner', password=self.password).exit_code, 0)
+        self.assertNotEqual(owner('reset-owner-password', password='short').exit_code, 0)
+        new = secrets.token_urlsafe(24)
+        self.assertEqual(owner('reset-owner-password', password=new).exit_code, 0)
+        # The reset logs out the running application's sessions at once.
+        self.assertEqual(self.client.get('/').status_code, 302)
+        self.assertEqual(self.login(password=new).status_code, 303)
+
     def test_cannot_disable_security_in_normal_mode(self):
         for config in ({'AUTH_DISABLED': True}, {'WTF_CSRF_ENABLED': False}):
             with self.subTest(config=config), self.assertRaises(ValueError):

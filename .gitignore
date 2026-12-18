@@ -36,6 +36,8 @@ inventory.db
 
 # Local/private media and generated thumbnails
 PALETY/
+# Photos deleted in the app (restorable by moving them back)
+KOSZ_ZDJEC/
 .thumb_cache/
 
 # Generated reports / office temp files

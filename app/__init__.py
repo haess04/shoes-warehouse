@@ -20,14 +20,19 @@ def create_app(config=None):
     from app.main import routes
 
     app.register_blueprint(routes)
-    init_database(app)
     from app.backup import init_backups
+    from app.formatting import decimal_comma, pln
     from app.media import media_url
     from app.validation import form_value
 
+    # The startup copy comes first, so it holds the database exactly as it was
+    # before init_database() applies any schema update.
     init_backups(app)
+    init_database(app)
     app.jinja_env.globals["form_value"] = form_value
     app.jinja_env.globals["media_url"] = media_url
+    app.jinja_env.filters["pln"] = pln
+    app.jinja_env.filters["decimal_comma"] = decimal_comma
     from app.auth import init_auth
 
     init_auth(app)

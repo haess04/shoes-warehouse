@@ -4,7 +4,7 @@
 {% block content %}
 <nav class="breadcrumbs" aria-label="Ścieżka nawigacji"><a href="/">{{ icon('back') }} Magazyn</a><span aria-hidden="true">/</span><span aria-current="page">{{ pallet.code }}</span></nav>
 <section class="page-heading">
-  <div><span class="section-kicker">Paleta / box</span><h1>{{ pallet.code }}</h1><p class="hero-subtitle">Dostawa {{ pallet.delivery_date }} · Zakup {{ '%.2f'|format(pallet.purchase_gross) }} zł</p></div>
+  <div><span class="section-kicker">Paleta / box</span><h1>{{ pallet.code }}</h1><p class="hero-subtitle">Dostawa {{ pallet.delivery_date }} · Zakup {{ (pallet.purchase_gross)|pln }} zł</p></div>
   <a class="btn-primary" href="#new-shoe" data-open-form="new-shoe">{{ icon('add') }} Dodaj buta</a>
 </section>
 
@@ -28,7 +28,7 @@
     </details>
   </section>
   <details class="card form-disclosure cost-disclosure" id="pallet-cost" {% if g.form_errors and request.path.endswith('/price') %}open{% endif %}>
-    <summary><span class="section-icon">{{ icon('wallet') }}</span><span><strong>Koszt zakupu</strong><small>{{ '%.2f'|format(pallet.purchase_gross) }} zł · edytuj kwotę</small></span>{{ icon('chevron', 'disclosure-chevron') }}</summary>
+    <summary><span class="section-icon">{{ icon('wallet') }}</span><span><strong>Koszt zakupu</strong><small>{{ (pallet.purchase_gross)|pln }} zł · edytuj kwotę</small></span>{{ icon('chevron', 'disclosure-chevron') }}</summary>
     <form method="post" action="/pallets/{{ pallet.id }}/price" class="form-grid">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <label class="full">Koszt brutto (zł)<input type="text" inputmode="decimal" name="purchase_gross" value="{{ form_value('purchase_gross', '%.2f'|format(pallet.purchase_gross)) }}" required /></label>
