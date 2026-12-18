@@ -1,5 +1,39 @@
 # Magazynier — notatka techniczna
 
+## Aktualizacja: bezpieczna sprzedaż, podglądy zdjęć, CSRF i kopie bazy
+
+- `toggle_shoe_status()` wymaga pola `target_status` (`sold` lub `available`).
+  Gdy but ma już docelowy status, nic się nie zmienia i pojawia się komunikat
+  `info`. Brak lub błędna wartość daje 422 bez zapisu. Wcześniej drugi POST
+  (podwójne kliknięcie, stara karta) cofał sprzedaż i kasował cenę oraz datę.
+  `form_handler()` przyjmuje kategorię komunikatu z `g.flash_category`.
+- `app-ui.js` blokuje ponowne wysłanie formularzy POST bez potwierdzenia, dopóki
+  trwa pierwsze żądanie (odblokowanie po 8 s lub przy powrocie przez bfcache).
+- `media_file()` przyjmuje `size=s|m`: `thumbnail_for()` tworzy WebP przez Pillow
+  (szybkie dekodowanie JPEG przez `draft()`, orientacja EXIF, bez metadanych, bez
+  powiększania) w `.thumb_cache/v1/`, z kluczem zależnym od ścieżki, mtime i rozmiaru.
+  Błąd dekodowania lub zbyt duży obraz zwraca oryginał. Szablony używają
+  `media_url()`, który dodaje do podglądów wersję pliku `v`.
+- Polityka cache: wersjonowany URL — `private, max-age=31536000, immutable`;
+  oryginał bez wersji — `private, no-cache` z rewalidacją ETag; błędy mediów
+  i wszystkie strony — `no-store`. Zmiana jest w `privacy_headers()`.
+- `WTF_CSRF_TIME_LIMIT=None`: token jest związany z podpisaną, odwoływalną sesją,
+  więc nie wygasa po godzinie. Wylogowanie i ponowne logowanie unieważniają stare tokeny.
+- `app/backup.py`: kopia przez SQLite backup API z połączenia tylko do odczytu,
+  `integrity_check`, fsync i publikacja pod nową nazwą
+  `inventory-RRRRMMDD-GGMMSS-<powód>.db`. Kopie startowe i automatyczne
+  identyczne z najnowszą nie są dublowane. Automatyczna kopia po udanym POST
+  uruchamia się po wysłaniu odpowiedzi (`call_on_close`), najwyżej raz na
+  `BACKUP_INTERVAL_SECONDS`. `delete_pallet()` przerywa usuwanie, gdy kopia się nie uda.
+- Folder kopii: `BACKUP_DIR` z konfiguracji aplikacji, potem zmienna
+  `MAGAZYNIER_BACKUP_DIR`, potem sekcja `[backup] folder` w lokalnym
+  `magazynier.ini` (configparser bez interpolacji, UTF-8 z BOM lub bez), na końcu
+  `backups/`. Błędny plik ustawień przerywa start.
+- Rotacja usuwa wyłącznie pliki pasujące do wzorca nazwy. Niedostępny folder
+  kopii nie blokuje startu: błąd trafia do logu i Inspektora (tylko odczyt).
+- Testy: `tests/test_media_cache.py`, `tests/test_backup.py` oraz nowe przypadki
+  w `test_validation_media.py` i `test_auth.py`; wszystkie na danych tymczasowych.
+
 ## Aktualizacja: wyszukiwanie wszystkich słów
 
 - Wspólny pomocnik [all_terms_filters()](app/main.py:42) rozdziela tekst po białych

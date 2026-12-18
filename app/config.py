@@ -19,6 +19,7 @@ def configure_paths(app):
     app.config["DATA_ROOT"] = root
     app.config["DATABASE_PATH"] = root / "inventory.db"
     app.config["PHOTOS_ROOT"] = root / "PALETY"
+    app.config["THUMB_CACHE_ROOT"] = root / ".thumb_cache"
 
 
 def configure_session(app):

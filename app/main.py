@@ -15,9 +15,10 @@ from sqlalchemy.orm import joinedload
 
 from app.database import get_session
 from app.models import Pallet, Shoe, ShoePhoto
-from app.media import IMAGE_EXTENSIONS, safe_media_path
-from app.validation import FormError, calendar_date, form_handler, identifier, money, text
+from app.media import IMAGE_EXTENSIONS, THUMB_SIZES, safe_media_path, thumbnail_for
+from app.validation import FormError, calendar_date, form_handler, identifier, money, read_form, text
 from app.analytics import PERIOD_OPTIONS, build_sales_analytics, valid_sale_price
+from app.backup import BackupError, backup_status, create_backup
 
 
 routes = Blueprint("inventory", __name__)
@@ -128,10 +129,19 @@ def health():
 
 @routes.get("/media/<path:rel_path>", merge_slashes=False)
 def media_file(rel_path: str):
+    size = request.args.get("size")
+    if size is not None and size not in THUMB_SIZES:
+        abort(404)
     abs_path = safe_abs_from_rel(rel_path)
     if not abs_path or not abs_path.exists() or not abs_path.is_file():
         abort(404)
-    response = send_file(abs_path)
+    served = (thumbnail_for(abs_path, size) if size else None) or abs_path
+    response = send_file(served, conditional=True)
+    # Only this browser may keep photos (never shared caches). A versioned URL
+    # changes with the file, so it can be reused without asking the server;
+    # an unversioned original is revalidated by ETag on every use.
+    response.headers["Cache-Control"] = ("private, max-age=31536000, immutable"
+                                         if request.args.get("v") else "private, no-cache")
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
@@ -306,6 +316,7 @@ def db_inspector():
         shoes=shoes,
         photos=photos,
         stats=stats,
+        backup=backup_status(current_app),
     )
 
 
@@ -429,6 +440,14 @@ def create_pallet():
 @routes.post("/pallets/<int:pallet_id>/delete")
 @form_handler("pallet_detail", "Usunięto paletę i jej rekordy z bazy. Pliki zdjęć pozostały na dysku.")
 def delete_pallet(pallet_id: int):
+    # Deleting a pallet cascades to every shoe and sale in it: keep a copy first.
+    if current_app.config["BACKUP_ENABLED"]:
+        try:
+            create_backup(current_app._get_current_object(), "pre-delete")
+        except BackupError as exc:
+            current_app.logger.exception("Backup before pallet deletion failed")
+            raise FormError({"_form": "Nie udało się wykonać kopii zapasowej przed usunięciem palety. "
+                                      "Nic nie usunięto — sprawdź folder kopii w Inspektorze."}) from exc
     with get_session() as session:
         pallet = session.query(Pallet).filter(Pallet.id == pallet_id).first()
         if not pallet:
@@ -546,27 +565,35 @@ def sync_all_photos_in_pallet(pallet_id: int):
 @routes.post("/shoes/<int:shoe_id>/toggle-status")
 @form_handler("shoe_detail", "Zmieniono status buta.")
 def toggle_shoe_status(shoe_id: int):
+    # The form names the status it wants. A repeated click or a stale tab must
+    # never flip a sale back to available and erase its price and date.
+    target = request.form.get("target_status", "")
+    if target not in {"sold", "available"}:
+        raise FormError({"_form": "Formularz jest nieaktualny. Odśwież stronę i sprawdź status produktu przed zapisem."})
+
     with get_session() as session:
         shoe = session.query(Shoe).filter(Shoe.id == shoe_id).first()
         if not shoe:
             return redirect(url_for("inventory.home"))
 
-        if shoe.status == "available":
-            from app.validation import read_form
+        if shoe.status == target:
+            g.flash_category = "info"
+            g.success_message = ("Ten but jest już oznaczony jako sprzedany — nic nie zmieniono. Sprawdź zapisaną cenę i datę."
+                                 if target == "sold" else "Ten but jest już dostępny — nic nie zmieniono.")
+            return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))
 
+        if target == "sold":
             g.form_fields = SALE_FORM
             values = read_form(SALE_FORM)
-            sale_price, sale_date = values["sale_price"], values["sale_date"]
-
             shoe.status = "sold"
-            shoe.sale_price = sale_price
-            shoe.sale_date = sale_date
+            shoe.sale_price = values["sale_price"]
+            shoe.sale_date = values["sale_date"]
+            g.success_message = "Oznaczono jako sprzedane."
         else:
             shoe.status = "available"
             shoe.sale_price = None
             shoe.sale_date = None
-
-        pallet_id = shoe.pallet_id
+            g.success_message = "Przywrócono dostępność. Dane sprzedaży zostały usunięte."
         session.commit()
 
     return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))

@@ -72,7 +72,7 @@
         <tr class="clickable-row" data-href="/shoes/{{ s.id }}" role="link" tabindex="0" aria-label="Otwórz produkt {{ s.internal_id }}: {{ s.name }}">
           <td class="product-photo">
             {% if first_photo_by_shoe.get(s.id) %}
-            <img src="{{ url_for('inventory.media_file', rel_path=first_photo_by_shoe[s.id].file_path) }}" alt="Zdjęcie {{ s.internal_id }}" class="thumb" loading="lazy" decoding="async" width="72" height="72" />
+            <img src="{{ media_url(first_photo_by_shoe[s.id].file_path, 's') }}" alt="Zdjęcie {{ s.internal_id }}" class="thumb" loading="lazy" decoding="async" width="72" height="72" />
             {% else %}<span class="thumb thumb-empty" role="img" aria-label="Brak zdjęcia">{{ icon('image') }}</span>{% endif %}
           </td>
           <td class="product-id"><a href="/shoes/{{ s.id }}">{{ s.internal_id }}</a></td>

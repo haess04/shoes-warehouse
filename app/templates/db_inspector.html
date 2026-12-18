@@ -9,6 +9,16 @@
   <article class="stat-tile"><span class="stat-label">Powiązania zdjęć</span><strong class="stat-value">{{ stats.photos_count }}</strong></article>
   <article class="stat-tile stat-tile-accent"><span class="stat-label">Zapisana sprzedaż</span><strong class="stat-value">{{ '%.2f'|format(stats.sold_total) }} zł</strong><small>{{ stats.sold_shoes_count }} sprzedanych par</small></article>
 </section>
+<section class="card backup-card" id="backups" aria-labelledby="backups-title">
+  <div class="section-heading section-heading-spread"><div class="section-heading"><span class="section-icon">{{ icon('database') }}</span><div><h2 id="backups-title">Kopie zapasowe bazy</h2><p class="section-description">{% if backup.enabled %}Automatycznie przy starcie, po zmianach co {{ '%g'|format(backup.interval_hours) }} h i przed usunięciem palety.{% else %}Automatyczne kopie są wyłączone.{% endif %}</p></div></div><span class="count-pill">Kopie: {{ backup.count }}</span></div>
+  <dl class="backup-facts">
+    <div><dt>Ostatnia kopia</dt><dd>{% if backup.newest %}{{ backup.newest.created.strftime('%d.%m.%Y %H:%M') }}{% else %}—{% endif %}</dd></div>
+    <div><dt>Łączny rozmiar</dt><dd>{{ '%.1f'|format(backup.bytes / 1048576) }} MB</dd></div>
+    <div class="backup-folder"><dt>Folder</dt><dd class="path-display">{{ backup.directory }}</dd></div>
+  </dl>
+  {% if backup.last_error %}<p class="analytics-warning" role="status">Ostatnia próba kopii nie powiodła się: {{ backup.last_error }}</p>{% endif %}
+  <p class="field-help">Przywracanie: zatrzymaj aplikację, zachowaj obecny plik inventory.db pod inną nazwą, skopiuj wybraną kopię jako inventory.db i uruchom aplikację ponownie.</p>
+</section>
 <div class="inspector-guide"><span class="section-icon">{{ icon('database') }}</span><p>To techniczny podgląd, nie audyt spójności ani kopia zapasowa. Kliknij identyfikator, aby przejść do rekordu. W szerokich tabelach możesz przewijać w bok.</p></div>
 <nav class="inspector-shortcuts" aria-label="Sekcje inspektora"><a class="btn-tonal" href="#inspector-pallets">Palety</a><a class="btn-text" href="#inspector-shoes">Buty</a><a class="btn-text" href="#inspector-photos">Zdjęcia</a></nav>
 

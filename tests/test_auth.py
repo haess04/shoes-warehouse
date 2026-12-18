@@ -147,11 +147,21 @@ class AuthTests(unittest.TestCase):
         foreign_token = self.token(foreign)
         self.assertEqual(self.client.post('/login', data={'csrf_token': foreign_token, 'password': self.password}).status_code, 400)
 
-    def test_expired_csrf_is_rejected(self):
+    def test_csrf_token_outlives_an_idle_hour_within_the_session(self):
+        # A form left open for hours must still save; the token is bound to the
+        # revocable session instead of a one-hour clock.
         self.initialize()
         token = self.token()
         with patch('itsdangerous.timed.time.time', return_value=time.time() + 7200):
-            self.assertEqual(self.client.post('/login', data={'csrf_token': token, 'password': self.password}).status_code, 400)
+            self.assertEqual(self.client.post('/login', data={'csrf_token': token, 'password': self.password}).status_code, 303)
+
+    def test_csrf_token_from_before_logout_is_rejected(self):
+        self.initialize()
+        self.login()
+        token = self.token(path='/')
+        self.assertEqual(self.client.post('/logout', data={'csrf_token': token}).status_code, 303)
+        self.login()
+        self.assertEqual(self.client.post('/logout', data={'csrf_token': token}).status_code, 400)
 
     def test_logout_needs_post_and_csrf_then_revokes_session(self):
         self.initialize()
@@ -253,7 +263,8 @@ class AuthTests(unittest.TestCase):
         self.login()
         response = self.client.get('/media/PALETY/test/image.jpg')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        # Photos may stay only in this browser's private cache and are revalidated.
+        self.assertEqual(response.headers['Cache-Control'], 'private, no-cache')
         response.close()
         self.assertEqual(self.client.get('/media/.auth.sqlite3').status_code, 404)
 

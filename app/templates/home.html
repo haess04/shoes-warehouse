@@ -47,7 +47,7 @@
             <td data-label="Zdjęcie">
               {% if first_photo_by_shoe.get(s.id) %}
                 <img
-                  src="/media/{{ first_photo_by_shoe[s.id].file_path }}"
+                  src="{{ media_url(first_photo_by_shoe[s.id].file_path, 's') }}"
                   alt="miniatura {{ s.internal_id }}"
                   class="thumb"
                   loading="lazy"
@@ -245,7 +245,7 @@
         <a class="top-sale-row" href="/shoes/{{ shoe.id }}">
           <span class="top-sale-position {% if loop.index <= 3 %}top-sale-position-podium{% endif %}">{{ loop.index }}</span>
           {% if dashboard_first_photo_by_shoe.get(shoe.id) %}
-            <img class="top-sale-image" src="{{ url_for('inventory.media_file', rel_path=dashboard_first_photo_by_shoe[shoe.id].file_path) }}" alt="{{ shoe.internal_id }}" loading="lazy" />
+            <img class="top-sale-image" src="{{ media_url(dashboard_first_photo_by_shoe[shoe.id].file_path, 's') }}" alt="{{ shoe.internal_id }}" loading="lazy" />
           {% else %}
             <span class="top-sale-image top-sale-image-empty">{{ icon('image') }}</span>
           {% endif %}

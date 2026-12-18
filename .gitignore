@@ -50,3 +50,8 @@ PALETY/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Automatic database backups (may contain all inventory data)
+backups/
+# Machine-specific settings, e.g. the backup folder
+magazynier.ini

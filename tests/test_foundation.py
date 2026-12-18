@@ -128,7 +128,7 @@ class FoundationTests(unittest.TestCase):
             shoe_id = session.query(Shoe).one().id
         self.client.post(f"/shoes/{shoe_id}/details", data={"internal_id": "B002", "name": "After"})
         response = self.client.post(f"/shoes/{shoe_id}/toggle-status", data={
-            "sale_price": "85.50", "sale_date": "2026-01-02",
+            "target_status": "sold", "sale_price": "85.50", "sale_date": "2026-01-02",
         })
         self.assertEqual(response.headers["Location"], f"/shoes/{shoe_id}")
         with self.app.app_context(), get_session() as session:

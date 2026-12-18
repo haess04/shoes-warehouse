@@ -58,7 +58,7 @@ class ValidationMediaTests(unittest.TestCase):
             for path, data in (
                 ("/pallets", {**self.pallet_data(), "purchase_gross": value}),
                 (f"/pallets/{self.pid}/price", {"purchase_gross": value}),
-                (f"/shoes/{self.sid}/toggle-status", {"sale_price": value, "sale_date": "2026-01-01"}),
+                (f"/shoes/{self.sid}/toggle-status", {"target_status": "sold", "sale_price": value, "sale_date": "2026-01-01"}),
                 (f"/shoes/{self.sid}/sale", {"sale_price": value, "sale_date": "2026-01-01"}),
             ):
                 with self.subTest(value=value, path=path):
@@ -142,13 +142,57 @@ class ValidationMediaTests(unittest.TestCase):
             self.assertEqual(session.get(Shoe, self.sid).name, "Original")
 
     def test_sale_errors_do_not_erase_existing_sale(self):
-        data = {"sale_price": "123,45", "sale_date": "2026-01-01"}
+        data = {"target_status": "sold", "sale_price": "123,45", "sale_date": "2026-01-01"}
         self.assertEqual(self.client.post(f"/shoes/{self.sid}/toggle-status", data=data).status_code, 302)
         response = self.client.post(f"/shoes/{self.sid}/sale", data={"sale_price": "99,00", "sale_date": "2026-02-30"})
         self.assertEqual(response.status_code, 422)
         self.assertIn('value="99,00"', response.get_data(as_text=True))
         with self.app.app_context(), get_session() as session:
             self.assertEqual(session.get(Shoe, self.sid).sale_price, 123.45)
+
+    def sell(self, **changes):
+        data = {"target_status": "sold", "sale_price": "150,00", "sale_date": "2026-01-02", **changes}
+        return self.client.post(f"/shoes/{self.sid}/toggle-status", data=data)
+
+    def sale_state(self):
+        with self.app.app_context(), get_session() as session:
+            shoe = session.get(Shoe, self.sid)
+            return shoe.status, shoe.sale_price, shoe.sale_date
+
+    def test_status_forms_name_their_target(self):
+        html = self.client.get(f"/shoes/{self.sid}").get_data(as_text=True)
+        self.assertIn('name="target_status" value="sold"', html)
+        self.sell()
+        html = self.client.get(f"/shoes/{self.sid}").get_data(as_text=True)
+        self.assertIn('name="target_status" value="available"', html)
+
+    def test_repeated_sale_submission_keeps_the_first_sale(self):
+        # A double click or an old tab used to flip the sale back and erase it.
+        self.assertEqual(self.sell().status_code, 302)
+        response = self.sell(sale_price="1,00", sale_date="2026-02-02")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.sale_state(), ("sold", 150.0, date(2026, 1, 2)))
+        html = self.client.get(response.location).get_data(as_text=True)
+        self.assertIn("notice-info", html)
+        self.assertIn("już oznaczony jako sprzedany", html)
+
+    def test_repeated_restore_keeps_the_shoe_available(self):
+        self.sell()
+        for _ in range(2):
+            response = self.client.post(f"/shoes/{self.sid}/toggle-status", data={"target_status": "available"})
+            self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.sale_state(), ("available", None, None))
+        self.sell(sale_price="99,00")
+        self.assertEqual(self.sale_state(), ("sold", 99.0, date(2026, 1, 2)))
+
+    def test_status_form_without_a_valid_target_changes_nothing(self):
+        self.sell()
+        for data in ({}, {"target_status": "toggle"}, {"sale_price": "1", "sale_date": "2026-01-01"}):
+            with self.subTest(data=data):
+                response = self.client.post(f"/shoes/{self.sid}/toggle-status", data=data)
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("Formularz jest nieaktualny", response.get_data(as_text=True))
+        self.assertEqual(self.sale_state(), ("sold", 150.0, date(2026, 1, 2)))
 
     def test_success_message_appears_once(self):
         response = self.client.post(f"/pallets/{self.pid}/notes", data={"notes": "Saved"}, follow_redirects=True)

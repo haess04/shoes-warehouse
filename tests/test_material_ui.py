@@ -126,7 +126,8 @@ class MaterialUITests(unittest.TestCase):
 
     def test_inspector_empty_states_and_read_only_notice(self):
         html = self.client.get("/db-inspector").get_data(as_text=True)
-        for message in ("Tylko podgląd", "Brak zapisanych palet", "Brak zapisanych produktów", "Brak powiązań zdjęć"):
+        for message in ("Tylko podgląd", "Brak zapisanych palet", "Brak zapisanych produktów", "Brak powiązań zdjęć",
+                        "Kopie zapasowe bazy"):
             self.assertIn(message, html)
         self.assertNotIn('method="post"', html)
 

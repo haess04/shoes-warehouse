@@ -152,6 +152,10 @@ def init_auth(app):
     app.config.setdefault("LOGIN_RATE_WINDOW", 5 * 60)
     app.config.setdefault("LOGIN_RATE_LIMIT", 5)
     app.config.setdefault("LOGIN_GLOBAL_RATE_LIMIT", 30)
+    # The CSRF token lives in the signed session, which the server can revoke,
+    # so it lasts as long as the login instead of expiring after one idle hour
+    # and discarding a half-filled form.
+    app.config.setdefault("WTF_CSRF_TIME_LIMIT", None)
     app.config.update(SESSION_REFRESH_EACH_REQUEST=False,
                       PERMANENT_SESSION_LIFETIME=timedelta(seconds=app.config["REMEMBER_SESSION_SECONDS"]))
     try:
@@ -191,7 +195,10 @@ def init_auth(app):
 
     @app.after_request
     def privacy_headers(response):
-        if request.endpoint != "static":
+        # Photos set their own private cache policy; every other private page,
+        # and any media error, is never stored.
+        media_ok = request.endpoint == "inventory.media_file" and response.status_code in (200, 304)
+        if request.endpoint != "static" and not media_ok:
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"

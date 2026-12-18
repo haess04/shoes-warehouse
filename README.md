@@ -139,7 +139,7 @@ Trzecia partia zamyka podstawowy redesign:
   bez sprawdzenia aktualnego stanu.
 
 Dialog potwierdzenia nie zastępuje autoryzacji ani CSRF. Logowanie i CSRF są już
-wdrożone, a backup pozostaje kolejną partią. Interfejs zakłada współczesną przeglądarkę
+wdrożone, podobnie jak automatyczne kopie bazy. Interfejs zakłada współczesną przeglądarkę
 obsługującą natywne dialogi HTML (aktualny Chrome, Edge, Firefox lub Safari).
 
 Po testach na rzeczywistych ekranach dopracowano czytelność: tło jest ciemniejsze,
@@ -149,8 +149,8 @@ Układ na dużych monitorach ma do 1760 px, a strona główna od 1280 px pokazuj
 przyklejone podsumowanie magazynu i miesiąca obok listy palet. Na mniejszych ekranach
 te dane pozostają w pełnych statystykach, bez dodatkowego powtarzania panelu.
 
-Poprawiono również dopasowanie dużych zdjęć: podgląd używa tego samego pliku co
-miniatura i oblicza rozmiar z dostępnej przestrzeni oraz naturalnych wymiarów obrazu.
+Poprawiono również dopasowanie dużych zdjęć: powiększenie zawsze otwiera oryginalny
+plik i oblicza rozmiar z dostępnej przestrzeni oraz naturalnych wymiarów obrazu.
 Cały kadr pozostaje widoczny, proporcje są zachowane, a małe pliki nie są rozciągane
 ponad oryginalny rozmiar. Dopasowanie aktualizuje się po zmianie rozmiaru okna.
 Testy obejmują duże obrazy pionowe i poziome oraz mały obraz, nie tylko miniatury.
@@ -196,11 +196,19 @@ nie zastępuje pełnego audytu dostępności.
 
 ```text
 app/
-  main.py              # główna aplikacja Flask i trasy HTTP
+  __init__.py          # fabryka aplikacji create_app()
+  main.py              # trasy HTTP magazynu
+  auth.py              # konto właściciela, sesje, limity logowania, CSRF
+  analytics.py         # obliczenia sprzedaży i wykresu
+  backup.py            # automatyczne kopie bazy i ich rotacja
+  media.py             # bezpieczny dostęp do zdjęć i podglądy WebP
+  validation.py        # walidacja formularzy
   database.py          # konfiguracja SQLite / SQLAlchemy
   models.py            # modele: Pallet, Shoe, ShoePhoto
-  static/              # CSS i ikona
+  static/              # CSS, JavaScript i ikona
   templates/           # szablony Jinja2
+tools/                 # narzędzia offline do audytu, archiwum i migracji zdjęć
+tests/                 # testy unittest i opcjonalne testy przeglądarkowe
 requirements.txt       # zależności Pythona
 ```
 
@@ -209,7 +217,8 @@ Lokalnie aplikacja korzysta też z plików, które nie powinny trafiać do repoz
 ```text
 inventory.db           # lokalna baza SQLite
 PALETY/                # prywatne zdjęcia produktów
-.thumb_cache/          # lokalny cache miniaturek
+.thumb_cache/          # lokalny cache podglądów zdjęć
+backups/               # automatyczne kopie bazy (domyślna lokalizacja)
 ```
 
 Te ścieżki są ignorowane przez `.gitignore`.
@@ -265,14 +274,53 @@ http://localhost:5000
   w tym samym oknie. Limity są trwałe, wspólne dla procesów i nie resetują się
   przez ponowne uruchomienie. Aplikacja nie ufa nagłówkowi X-Forwarded-For.
 - Flask-WTF chroni logowanie, wylogowanie i wszystkie formularze zapisu przez CSRF.
-  Token jest związany z sesją; wygasły formularz trzeba odświeżyć przed zapisem.
+  Token jest związany z sesją logowania i nie wygasa po godzinie bezczynności,
+  więc formularz otwarty od rana nadal zapisze dane. Po wylogowaniu stary
+  formularz trzeba odświeżyć.
 - Ochrona obejmuje strony, zdjęcia i inspektor. Publiczne są jedynie logowanie,
-  pliki interfejsu i `/health` ze statusem procesu. Prywatne odpowiedzi mają no-store.
+  pliki interfejsu i `/health` ze statusem procesu. Strony mają no-store.
+  Zdjęcia mogą zostać zapisane wyłącznie w prywatnej pamięci podręcznej tej
+  przeglądarki (`private`) i pozostają w niej po wylogowaniu — na cudzym
+  urządzeniu wyczyść dane przeglądania.
 - Dane dostępu są oddzielone od magazynu: `.auth.sqlite3` przechowuje skrót hasła,
   skróty losowych tokenów sesji i liczniki prób. `.session-key` podpisuje ciasteczka.
   Oba pliki są prywatne i ignorowane przez Git, również pliki dziennika SQLite.
-- Normalne uruchomienie nie włącza debuggera. Waitress i automatyczny backup
-  pozostają osobnymi etapami.
+- Normalne uruchomienie nie włącza debuggera. Waitress pozostaje osobnym etapem;
+  automatyczne kopie bazy opisano w sekcji „Kopie zapasowe bazy”.
+
+### Kopie zapasowe bazy
+
+- Aplikacja sama kopiuje `inventory.db`: przy każdym starcie, po zapisie zmian
+  (najwyżej raz na godzinę) i zawsze tuż przed usunięciem palety. Jeśli kopia
+  przed usunięciem się nie uda, paleta nie zostanie usunięta.
+- Kopia powstaje przez mechanizm kopii SQLite, więc jest spójna także podczas pracy
+  aplikacji, i przechodzi kontrolę integralności. Niezmieniona baza nie jest
+  kopiowana ponownie.
+- Domyślny folder to `backups/` obok bazy (ignorowany przez Git). Kopia na tym samym
+  dysku chroni przed pomyłką i uszkodzeniem pliku, nie przed awarią dysku — lepiej
+  wskazać drugi dysk lub folder synchronizowany z chmurą w lokalnym pliku
+  `magazynier.ini` obok `inventory.db` (ignorowany przez Git, działa niezależnie
+  od sposobu uruchomienia):
+
+```ini
+[backup]
+folder = D:\Magazynier-kopie
+```
+
+- Zmienna środowiskowa `MAGAZYNIER_BACKUP_DIR` ma pierwszeństwo przed plikiem,
+  np. dla jednorazowego uruchomienia. Ścieżka względna oznacza folder wewnątrz
+  katalogu danych. Uszkodzony plik ustawień zatrzymuje start z komunikatem,
+  zamiast po cichu zapisywać kopie gdzie indziej.
+
+- Zachowywane są: 10 najnowszych kopii, najnowsza z każdego z ostatnich 14 dni,
+  najnowsza z każdego z 12 miesięcy oraz kopie sprzed usunięcia palety z 90 dni.
+  Starsze kopie są usuwane; inne pliki w folderze nie są nigdy ruszane.
+- Kopiowana jest tylko baza magazynu. Zdjęcia, `.auth.sqlite3` i `.session-key`
+  nie trafiają do kopii (hasło odtworzysz poleceniem resetu).
+- Stan kopii (ostatnia kopia, folder, rozmiar, ewentualny błąd) widać w Inspektorze.
+- Przywracanie: zatrzymaj aplikację, zmień nazwę obecnego `inventory.db`
+  (np. na `inventory-przed-przywroceniem.db`), skopiuj wybraną kopię jako
+  `inventory.db` i uruchom aplikację ponownie.
 
 Reset zapomnianego hasła (wyłącznie lokalnie na komputerze z magazynem):
 
@@ -312,7 +360,7 @@ python -m unittest discover -s tests -v
 ```
 
 Partia 1 przygotowała fundament. Logowanie i CSRF opisano w partii 3 powyżej;
-automatyczny backup i produkcyjny serwer pozostają do osobnego wdrożenia.
+automatyczne kopie bazy są już wdrożone, a produkcyjny serwer pozostaje do osobnego wdrożenia.
 
 ### Walidacja i media — partia 2
 
@@ -353,6 +401,16 @@ PALETY/PALETA_A/A001/zdjecie1.jpg
 
 Następnie w aplikacji można użyć przycisku synchronizacji zdjęć dla jednego buta albo całej palety.
 
+Listy produktów i galeria pokazują lekkie podglądy WebP (240 px po krótszym boku
+dla miniatur, 960 px po dłuższym w galerii), tworzone przy pierwszym wyświetleniu
+w ignorowanym katalogu `.thumb_cache/`. Oryginały nie są zmieniane, a powiększenie
+zawsze pokazuje oryginalny plik. Podgląd odświeża się sam po podmianie zdjęcia;
+katalog `.thumb_cache/` można w każdej chwili usunąć — odtworzy się w miarę przeglądania.
+
+Oznaczenie sprzedaży i przywrócenie dostępności podają wprost docelowy status.
+Podwójne kliknięcie albo wysłanie formularza z nieaktualnej karty niczego nie
+cofa i nie kasuje zapisanej ceny ani daty — aplikacja informuje, że nic nie zmieniono.
+
 ## Dane lokalne i bezpieczeństwo przed publikacją
 
 Repozytorium zostało przygotowane tak, aby nie wysyłać na GitHub prywatnych danych operacyjnych:
@@ -372,5 +430,6 @@ W obecnym kodzie nie ma kluczy API, tokenów ani haseł. Konfiguracja bazy wskaz
 Aplikacja jest lokalnym narzędziem magazynowym z logowaniem i CSRF, nie gotowym
 publicznym serwisem. HTTP w LAN nie szyfruje hasła ani ciasteczek. Nie wystawiaj
 portu 5000 do Internetu, nie uruchamiaj debuggera i ogranicz Zaporę Windows do
-zaufanej sieci. Dostęp zdalny, HTTPS, produkcyjny serwer WSGI i automatyczny backup
-wymagają osobnej konfiguracji. Przy HTTPS należy włączyć SESSION_COOKIE_SECURE.
+zaufanej sieci. Dostęp zdalny, HTTPS i produkcyjny serwer WSGI wymagają osobnej
+konfiguracji. Przy HTTPS należy włączyć SESSION_COOKIE_SECURE. Automatyczne kopie
+bazy działają od razu; warto tylko wskazać im drugi dysk w `magazynier.ini`.

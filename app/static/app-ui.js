@@ -144,8 +144,24 @@
       action.form.requestSubmit(action.submitter || undefined);
     }
   });
+  // A second click while the first write is still in flight must not send it again.
+  // Confirmed forms have their own one-time submission above.
+  const unlock = (form) => { delete form.dataset.submitting; form.removeAttribute('aria-busy'); };
+  document.querySelectorAll('form[method="post"]:not([data-confirm])').forEach((form) => {
+    form.addEventListener('submit', (event) => {
+      if (event.defaultPrevented) return;
+      if (form.dataset.submitting) { event.preventDefault(); return; }
+      form.dataset.submitting = 'true';
+      form.setAttribute('aria-busy', 'true');
+      // A stalled request should not block a deliberate retry forever.
+      window.setTimeout(() => unlock(form), 8000);
+    });
+  });
   // Back/forward cache must not leave an already-submitted form locked.
-  window.addEventListener('pageshow', () => document.querySelectorAll('form[data-confirm]').forEach(form => submitted.delete(form)));
+  window.addEventListener('pageshow', () => {
+    document.querySelectorAll('form[data-confirm]').forEach(form => submitted.delete(form));
+    document.querySelectorAll('form[data-submitting]').forEach(unlock);
+  });
 
   document.querySelectorAll('[data-filter-table]').forEach((input) => {
     const table = document.getElementById(input.dataset.filterTable);

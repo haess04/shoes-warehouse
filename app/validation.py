@@ -113,7 +113,7 @@ def form_handler(view, success, spec=None, conflict_field=None):
                 current_app.logger.exception("Database operation failed at %s", request.endpoint)
                 return render_template("error.html", status=503,
                                        message="Nie udało się potwierdzić zapisu w bazie. Odśwież dane przed ponowną próbą."), 503
-            flash(getattr(g, "success_message", success), "success")
+            flash(getattr(g, "success_message", success), getattr(g, "flash_category", "success"))
             return result
         return wrapped
     return decorate

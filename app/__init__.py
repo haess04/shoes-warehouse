@@ -21,9 +21,13 @@ def create_app(config=None):
 
     app.register_blueprint(routes)
     init_database(app)
+    from app.backup import init_backups
+    from app.media import media_url
     from app.validation import form_value
 
+    init_backups(app)
     app.jinja_env.globals["form_value"] = form_value
+    app.jinja_env.globals["media_url"] = media_url
     from app.auth import init_auth
 
     init_auth(app)
