@@ -9,7 +9,7 @@ from pathlib import Path
 if __package__ is None or __package__ == "":
     sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
-from flask import Blueprint, abort, current_app, g, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_file, url_for
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import joinedload
 
@@ -20,6 +20,8 @@ from app.validation import FormError, calendar_date, form_handler, identifier, m
 from app.analytics import PERIOD_OPTIONS, build_sales_analytics, valid_sale_price
 from app.backup import BackupError, backup_status, create_backup
 from app.formatting import pln
+from app.labels import (code_range, label_address, label_count, label_start, make_label, next_label_start,
+                        pallet_prefix, split_code)
 from app.photo_compress import has_webp_twin, photo_compression
 
 
@@ -44,6 +46,8 @@ SALE_FORM = {
     "sale_price": lambda v: money(v, "Cena sprzedaży"),
     "sale_date": lambda v: calendar_date(v, "Data sprzedaży"),
 }
+LABEL_FORM = {"label_start": label_start, "label_count": label_count}
+DEFAULT_LABEL_COUNT = 15
 
 
 def all_terms_filters(query_text, *fields):
@@ -80,8 +84,7 @@ def move_to_photo_trash(path: Path) -> Path:
 
 
 def next_internal_id_for_pallet(pallet_code: str, internal_ids: list[str]) -> str:
-    raw_prefix = (pallet_code.split("_")[-1] if "_" in pallet_code else pallet_code).strip()
-    prefix = raw_prefix.upper() if raw_prefix else "X"
+    prefix = pallet_prefix(pallet_code)
     pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$", re.IGNORECASE)
 
     max_num = 0
@@ -388,10 +391,15 @@ def pallet_detail(pallet_id: int):
         shoes = shoes_query.order_by(Shoe.id.desc()).all()
 
         all_shoes_in_pallet = session.query(Shoe).filter(Shoe.pallet_id == pallet_id).all()
-        default_internal_id = next_internal_id_for_pallet(
-            pallet.code,
-            [s.internal_id for s in all_shoes_in_pallet],
-        )
+        pallet_ids = [s.internal_id for s in all_shoes_in_pallet]
+        default_internal_id = next_internal_id_for_pallet(pallet.code, pallet_ids)
+        # A scanned label of a shoe that is not entered yet: offer exactly that code.
+        scanned = scanned_new_code(session, request.args.get("nowy", ""))
+        if scanned:
+            default_internal_id = scanned
+        next_label = next_label_start(pallet.code, pallet_ids, pallet.labels_printed_to)
+        last_label = (f"{pallet_prefix(pallet.code)}{pallet.labels_printed_to:03d}"
+                      if pallet.labels_printed_to else None)
         total_shoes_count = len(all_shoes_in_pallet)
         sold_shoes_count = sum(1 for item in all_shoes_in_pallet if item.status == "sold")
         sold_value = sum((item.sale_price or 0.0) for item in all_shoes_in_pallet if item.status == "sold")
@@ -423,10 +431,113 @@ def pallet_detail(pallet_id: int):
         status_filter=status_filter,
         first_photo_by_shoe=first_photo_by_shoe,
         default_internal_id=default_internal_id,
+        scanned=scanned,
+        next_label=next_label,
+        last_label=last_label,
+        default_label_count=DEFAULT_LABEL_COUNT,
         total_shoes_count=total_shoes_count,
         sold_shoes_count=sold_shoes_count,
         sold_value_label=sold_value_label,
     )
+
+
+def scanned_new_code(session, value: str) -> str | None:
+    """A valid shoe code that no shoe uses yet, else None."""
+    try:
+        code = identifier(value, "ID buta")
+    except ValueError:
+        return None
+    return None if session.query(Shoe.id).filter(Shoe.internal_id == code).first() else code
+
+
+@routes.get("/k/<code>")
+def scan_label(code: str):
+    """Target of every QR label: a shoe, a pallet, or a shoe still to be added."""
+    code = code.strip()
+    with get_session() as session:
+        for exact in (True, False):
+            column = Shoe.internal_id if exact else func.upper(Shoe.internal_id)
+            shoe = session.query(Shoe).filter(column == (code if exact else code.upper())).order_by(Shoe.id).first()
+            if shoe:
+                return redirect(url_for("inventory.shoe_detail", shoe_id=shoe.id))
+        pallet = session.query(Pallet).filter(func.upper(Pallet.code) == code.upper()).first()
+        if pallet:
+            return redirect(url_for("inventory.pallet_detail", pallet_id=pallet.id))
+        parts = split_code(code)
+        owners = ([p for p in session.query(Pallet).all() if pallet_prefix(p.code) == parts[0].upper()]
+                  if parts else [])
+        if len(owners) == 1:
+            flash(f"Buta {code} nie ma jeszcze w magazynie. Uzupełnij nazwę i dodaj go.", "info")
+            return redirect(url_for("inventory.pallet_detail", pallet_id=owners[0].id, nowy=code,
+                                    _anchor="new-shoe"))
+    flash(f"Nie znaleziono buta ani palety o kodzie {code}.", "error")
+    return redirect(url_for("inventory.home"))
+
+
+def render_labels(labels, title: str, back: str, address: str, reachable: bool):
+    return render_template("labels_print.html", labels=labels, title=title, back=back, address=address,
+                           reachable=reachable, autoprint=not request.args.get("podglad"))
+
+
+@routes.post("/pallets/<int:pallet_id>/labels")
+@form_handler("pallet_detail", "Przygotowano naklejki do druku.", LABEL_FORM, "label_start")
+def prepare_box_labels(pallet_id: int):
+    start, count = g.validated["label_start"], g.validated["label_count"]
+    codes = code_range(start, count)
+    prefix, first, _ = split_code(start)
+    with get_session() as session:
+        pallet = session.get(Pallet, pallet_id)
+        last = first + count - 1
+        # Only this pallet's own numbering moves the next suggested start.
+        if prefix.upper() == pallet_prefix(pallet.code) and last > (pallet.labels_printed_to or 0):
+            pallet.labels_printed_to = last
+            session.commit()
+    g.success_message = f"Przygotowano naklejki {codes[0]}–{codes[-1]} do druku."
+    return redirect(url_for("inventory.box_labels", pallet_id=pallet_id, od=start, ile=count))
+
+
+@routes.get("/pallets/<int:pallet_id>/labels/print")
+def box_labels(pallet_id: int):
+    with get_session() as session:
+        pallet = session.get(Pallet, pallet_id)
+        if not pallet:
+            return redirect(url_for("inventory.home"))
+        pallet_code = pallet.code
+    back = url_for("inventory.pallet_detail", pallet_id=pallet_id)
+    try:
+        codes = code_range(label_start(request.args.get("od", "")), label_count(request.args.get("ile", "")))
+    except ValueError:
+        return redirect(back)
+    address, reachable = label_address()
+    labels = [make_label(code, pallet_code, address, "box") for code in codes]
+    title = codes[0] if len(codes) == 1 else f"{codes[0]}–{codes[-1]}"
+    return render_labels(labels, f"Naklejki {title}", back, address, reachable)
+
+
+@routes.get("/pallets/<int:pallet_id>/labels/karton")
+def carton_label(pallet_id: int):
+    with get_session() as session:
+        pallet = session.get(Pallet, pallet_id)
+        if not pallet:
+            return redirect(url_for("inventory.home"))
+        pallet_code = pallet.code
+    address, reachable = label_address()
+    labels = [make_label(pallet_code, "", address, "carton")]
+    return render_labels(labels, f"Naklejka na karton {pallet_code}",
+                         url_for("inventory.pallet_detail", pallet_id=pallet_id), address, reachable)
+
+
+@routes.get("/shoes/<int:shoe_id>/label")
+def shoe_label(shoe_id: int):
+    with get_session() as session:
+        shoe = session.get(Shoe, shoe_id)
+        if not shoe:
+            return redirect(url_for("inventory.home"))
+        code, pallet_code = shoe.internal_id, shoe.pallet.code
+    address, reachable = label_address()
+    labels = [make_label(code, pallet_code, address, "box")]
+    return render_labels(labels, f"Naklejka {code}", url_for("inventory.shoe_detail", shoe_id=shoe_id),
+                         address, reachable)
 
 
 @routes.get("/shoes/<int:shoe_id>")

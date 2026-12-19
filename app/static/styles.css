@@ -112,6 +112,7 @@ strong { font-weight: 600; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 8px 0 32px; }
 .page-heading > div { min-width: 0; }
 .page-heading > .btn-primary { flex-shrink: 0; }
+.page-heading > .page-actions { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 12px; }
 .section-kicker, .dashboard-kicker { display: block; margin-bottom: 8px; color: var(--primary); font-size: 12px; line-height: 1.4; font-weight: 600; letter-spacing: 0.4px; }
 .hero-subtitle { color: var(--on-surface-variant); margin-bottom: 0; font-size: 15px; }
 .title-accent { color: var(--primary); }

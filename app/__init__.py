@@ -19,6 +19,9 @@ def create_app(config=None):
     from app.photo_compress import init_photo_compression
 
     init_photo_compression(app)  # a wrong originals folder stops the start before the database opens
+    from app.labels import init_labels
+
+    init_labels(app)
 
     from app.main import routes
 

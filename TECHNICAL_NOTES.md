@@ -1,5 +1,33 @@
 # Magazynier — notatka techniczna
 
+## Aktualizacja: naklejki z kodem QR i usunięcie kont Vinted
+
+- `app/labels.py` + szablon `labels_print.html` (samodzielna strona, bez `base.html`):
+  `@page { size: 100mm 150mm; margin: 0 }`, jedna `.label` na stronę, ostatnia bez
+  `break-after`, żeby drukarka termiczna nie wysuwała pustej etykiety. Kody QR robi
+  `segno` (SVG w treści strony, korekcja błędów M). Rozmiar numeru liczony w mm
+  z długości kodu (`text_size()`), żeby zawsze mieścił się w jednej linii.
+- Trasy: `GET /k/<kod>` (skan: but → dokładnie, potem bez wielkości liter; paleta;
+  nieistniejący numer z przedrostkiem dokładnie jednej palety → `pallet_detail?nowy=`
+  z wpisanym ID; inaczej strona główna), `POST /pallets/<id>/labels` (walidacja
+  `label_start`/`label_count` 1–100, zapis `pallets.labels_printed_to`, przekierowanie
+  PRG na `GET /pallets/<id>/labels/print?od=&ile=`), `GET /pallets/<id>/labels/karton`,
+  `GET /shoes/<id>/label`. Strony wydruku nie zmieniają danych; `?podglad=1`
+  wyłącza automatyczne `window.print()`.
+- `pallets.labels_printed_to` (INTEGER, NULL) dodaje `init_database()` w starszych
+  bazach. Zmienia go tylko zakres z przedrostkiem palety (`pallet_prefix()`, ta sama
+  reguła co podpowiedź ID buta) i tylko w górę. `next_label_start()` bierze większy
+  z najwyższego numeru buta i ostatniej naklejki.
+- Adres w kodach: `LABEL_ADDRESS` → `MAGAZYNIER_LABEL_ADDRESS` → `[labels] address`
+  (`init_labels()`, musi zaczynać się od `http(s)://`, zły adres zatrzymuje start).
+  Bez ustawienia: adres z żądania, a dla `localhost`/`127.0.0.1` adres IPv4 komputera
+  w sieci (`lan_ip()`: `connect()` gniazda UDP tylko wybiera trasę, nic nie wysyła).
+  Gdy go nie ma, strona wydruku ostrzega, że telefon nie otworzy kodu.
+- `remove_vinted_accounts()` w `init_database()` usuwa pozostałości dawnej funkcji kont
+  Vinted (tabela `vinted_accounts`, kolumna `shoes.vinted_account_id`) po kopii
+  startowej, która je zachowuje.
+- Testy: `tests/test_labels.py`, `test_foundation.test_unused_vinted_accounts_...`.
+
 ## Aktualizacja: kompresja zdjęć przy synchronizacji
 
 - `app/photo_compress.py`, włączane folderem pełnych wersji: `PHOTO_ORIGINALS_DIR`
@@ -308,6 +336,7 @@ app/
   backup.py        # kopie zapasowe bazy i ich rotacja
   media.py         # bezpieczne ścieżki zdjęć i podglądy WebP
   photo_compress.py # kompresja nowych zdjęć przy synchronizacji
+  labels.py # naklejki z kodem QR do druku
   formatting.py    # polski zapis kwot i liczb
   validation.py    # walidacja i form_handler()
   config.py        # ścieżki danych i klucz sesji

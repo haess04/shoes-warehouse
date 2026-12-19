@@ -13,6 +13,9 @@ class Pallet(Base):
     purchase_gross = Column(Float, nullable=False)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
+    # Highest box label number printed for this pallet's code prefix (labels are
+    # often printed before the shoes exist), so the next print starts after it.
+    labels_printed_to = Column(Integer, nullable=True)
 
     shoes = relationship("Shoe", back_populates="pallet", cascade="all, delete-orphan")
 

@@ -28,6 +28,9 @@ def init_database(app):
             if "sale_date" not in columns:
                 conn.exec_driver_sql("ALTER TABLE shoes ADD COLUMN sale_date DATE")
             remove_vinted_accounts(conn, columns)
+            pallet_columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(pallets)")}
+            if "labels_printed_to" not in pallet_columns:
+                conn.exec_driver_sql("ALTER TABLE pallets ADD COLUMN labels_printed_to INTEGER")
             add_missing_indexes(conn)
         app.config["PHOTOS_ROOT"].mkdir(parents=True, exist_ok=True)
     except Exception:

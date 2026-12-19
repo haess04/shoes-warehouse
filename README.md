@@ -14,6 +14,9 @@ Lokalna aplikacja webowa do zarządzania magazynem butów przechowywanych w pale
 - synchronizacja zdjęć z lokalnej struktury katalogów, z automatyczną kompresją
   nowych zdjęć do WebP i kopią pełnych wersji na innym dysku,
 - galeria zdjęć produktu z powiększaniem po kliknięciu i usuwaniem pojedynczych zdjęć do kosza,
+- naklejki z kodem QR (etykiety 100×150 mm) na pudełka i kartony, drukowane z zakresu
+  numerów także przed dodaniem butów; skan telefonem otwiera kartę buta, paletę
+  albo formularz nowego buta,
 - dashboard sprzedaży, kosztów i stanu magazynu,
 - prosty inspektor bazy danych.
 
@@ -210,6 +213,7 @@ app/
   backup.py            # automatyczne kopie bazy i ich rotacja
   media.py             # bezpieczny dostęp do zdjęć i podglądy WebP
   photo_compress.py    # kompresja nowych zdjęć przy synchronizacji
+  labels.py            # naklejki z kodem QR do druku
   validation.py        # walidacja formularzy
   database.py          # konfiguracja SQLite / SQLAlchemy
   models.py            # modele: Pallet, Shoe, ShoePhoto
@@ -228,7 +232,7 @@ PALETY/                # prywatne zdjęcia produktów
 .thumb_cache/          # lokalny cache podglądów zdjęć
 backups/               # automatyczne kopie bazy (domyślna lokalizacja)
 KOSZ_ZDJEC/            # zdjęcia usunięte w aplikacji (do przywrócenia)
-magazynier.ini         # lokalne ustawienia: folder kopii bazy i pełnych wersji zdjęć
+magazynier.ini         # lokalne ustawienia: folder kopii bazy, pełnych wersji zdjęć, adres naklejek
 ```
 
 Te ścieżki są ignorowane przez `.gitignore`.
@@ -487,6 +491,46 @@ katalog `.thumb_cache/` można w każdej chwili usunąć — odtworzy się w mia
 Oznaczenie sprzedaży i przywrócenie dostępności podają wprost docelowy status.
 Podwójne kliknięcie albo wysłanie formularza z nieaktualnej karty niczego nie
 cofa i nie kasuje zapisanej ceny ani daty — aplikacja informuje, że nic nie zmieniono.
+
+## Naklejki z kodem QR
+
+Naklejki są przygotowane pod etykiety 100×150 mm (np. drukarka termiczna Xprinter):
+
+- **Pudełko z butami** — duży numer buta (np. `BL030`), pod nim kod QR i kod palety.
+  Na stronie palety: *Naklejki* → *Od numeru* i *Ile naklejek* → *Drukuj naklejki
+  na pudełka*. Numery nie muszą jeszcze istnieć w magazynie: aplikacja zapamiętuje
+  ostatni wydrukowany numer palety i następnym razem podpowiada pierwszy numer bez
+  buta i bez naklejki. Ponowny wydruk starszych numerów ani numerów z innym
+  przedrostkiem tego nie zmienia. Pojedynczą naklejkę istniejącego buta drukuje
+  przycisk *Drukuj naklejkę* na karcie produktu.
+- **Karton z butami w folii** — jedna naklejka na cały karton: kod QR i kod palety
+  (np. `BOX_BL`), obrócone wzdłuż dłuższego boku etykiety.
+
+Przycisk otwiera stronę wydruku i od razu okno drukowania przeglądarki: wybierz
+drukarkę, rozmiar papieru 100×150 mm, marginesy *brak* i skalę 100%. Każda naklejka
+to osobna strona, bez pustej etykiety na końcu. Dopisek `?podglad=1` w adresie
+strony wydruku pokazuje podgląd bez otwierania okna drukowania.
+
+Kod QR prowadzi do `/k/<kod>` w aplikacji:
+
+- numer istniejącego buta otwiera jego kartę, a kod palety — stronę palety;
+- numer, którego jeszcze nie ma, otwiera paletę o pasującym przedrostku (`BL` →
+  `BOX_BL`) z formularzem nowego buta i wpisanym numerem — wystarczy dodać nazwę;
+- nieznany kod wraca na stronę główną z komunikatem.
+
+Adres w kodzie QR musi być osiągalny z telefonu. Gdy drukujesz z komputera przez
+`localhost`, aplikacja wstawia adres tego komputera w sieci lokalnej (np.
+`http://192.168.1.20:5000`); strona wydruku zawsze pokazuje, jaki adres trafi do kodów.
+Jeśli adres komputera się zmieni, stare naklejki przestaną się otwierać, dlatego
+warto przypisać komputerowi stały adres w routerze albo wpisać go na stałe:
+
+```ini
+[labels]
+address = http://192.168.1.20:5000
+```
+
+Zmienna środowiskowa `MAGAZYNIER_LABEL_ADDRESS` ma pierwszeństwo przed plikiem.
+Kod jest wydrukowany także tekstem, więc zawsze można go wpisać w wyszukiwarkę.
 
 ## Dane lokalne i bezpieczeństwo przed publikacją
 
