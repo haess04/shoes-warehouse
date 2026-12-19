@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{ title }}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  {# One label per 100x150 mm page. The last label must not end with a page break,
-     or a thermal printer feeds an extra blank label. #}
+  {# One 100x150 mm sheet per page: 15 box labels in a 3x5 grid to cut apart, or one
+     carton label. The last sheet must not end with a page break, or a thermal
+     printer feeds an extra blank label. #}
   <style>
     @page { size: 100mm 150mm; margin: 0; }
     * { box-sizing: border-box; }
@@ -19,22 +20,27 @@
     .toolbar .warning { color: #a4161a; font-weight: 700; }
     .toolbar a, .toolbar button { font: inherit; padding: 9px 16px; border-radius: 999px; border: 1px solid #6c757d; background: #fff; color: #000; text-decoration: none; cursor: pointer; }
     .toolbar button { background: #1b4d89; border-color: #1b4d89; color: #fff; font-weight: 700; }
-    .sheet { display: flex; flex-wrap: wrap; gap: 8mm; padding: 8mm; justify-content: center; }
-    .label { position: relative; width: 100mm; height: 150mm; overflow: hidden; background: #fff; break-after: page; page-break-after: always; }
-    .label:last-child { break-after: auto; page-break-after: auto; }
+    .pages { display: flex; flex-wrap: wrap; gap: 8mm; padding: 8mm; justify-content: center; }
+    .page { position: relative; width: 100mm; height: 150mm; overflow: hidden; background: #fff; break-after: page; page-break-after: always; }
+    .page:last-child { break-after: auto; page-break-after: auto; }
     .label svg { display: block; width: 100%; height: 100%; shape-rendering: crispEdges; }
     .code { font-weight: 700; line-height: 1; white-space: nowrap; letter-spacing: 0.02em; }
-    .box { display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 8mm 7mm 7mm; }
-    .box .qr { width: 82mm; height: 82mm; }
-    .box .caption { font-size: 8mm; line-height: 1; white-space: nowrap; }
+    /* 3 x 5 cells of 33.33 x 30 mm; thin dotted lines show where to cut. */
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(5, 1fr); width: 100%; height: 100%; }
+    .box { display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 1.3mm 1mm 1mm; overflow: hidden; border-right: 0.2mm dotted #000; border-bottom: 0.2mm dotted #000; }
+    .box:nth-child(3n) { border-right: none; }
+    .box:nth-child(n + 13) { border-bottom: none; }
+    /* White space around the QR code (quiet zone) keeps it scannable. */
+    .box .qr { width: 17mm; height: 17mm; }
+    .box .caption { font-size: 2.6mm; line-height: 1; white-space: nowrap; }
     /* The carton label reads along the long side: turned a quarter clockwise. */
     .carton .turn { position: absolute; top: 0; left: 0; width: 150mm; height: 100mm; display: flex; align-items: center; gap: 8mm; padding: 8mm; transform: translateX(100mm) rotate(90deg); transform-origin: top left; }
     .carton .qr { flex: none; width: 70mm; height: 70mm; }
-    @media screen { .label { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); border-radius: 2mm; } }
+    @media screen { .page { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); border-radius: 2mm; } }
     @media print {
       body { background: #fff; }
       .toolbar { display: none; }
-      .sheet { display: block; padding: 0; }
+      .pages { display: block; padding: 0; }
     }
   </style>
 </head>
@@ -43,7 +49,7 @@
     <a href="{{ back }}">← Wróć</a>
     <div class="info">
       <h1>{{ title }}</h1>
-      <p>W oknie drukowania wybierz Xprinter, rozmiar papieru 100×150 mm, marginesy: brak i skalę 100%.</p>
+      <p>W oknie drukowania wybierz Xprinter, rozmiar papieru 100×150 mm, marginesy: brak i skalę 100%.{% if sheets|length > 1 %} Arkusze: {{ sheets|length }}.{% endif %}</p>
       {% if reachable %}
       <p>Kod QR otwiera adres {{ address }} — telefon musi być w tej samej sieci Wi-Fi.</p>
       {% else %}
@@ -52,20 +58,27 @@
     </div>
     <button type="button" id="print-labels">Drukuj ({{ labels|length }})</button>
   </header>
-  <main class="sheet">
-    {% for label in labels %}
-    {% if label.layout == 'carton' %}
-    <section class="label carton" data-url="{{ label.url }}" aria-label="Naklejka {{ label.code }}">
+  <main class="pages">
+    {% for sheet in sheets %}
+    {% if sheet[0].layout == 'carton' %}
+    {% set label = sheet[0] %}
+    <section class="page label carton" data-url="{{ label.url }}" aria-label="Naklejka {{ label.code }}">
       <div class="turn">
         <div class="qr">{{ label.qr }}</div>
         <div class="code" style="font-size: {{ label.size }}mm">{{ label.code }}</div>
       </div>
     </section>
     {% else %}
-    <section class="label box" data-url="{{ label.url }}" aria-label="Naklejka {{ label.code }}">
-      <div class="code" style="font-size: {{ label.size }}mm">{{ label.code }}</div>
-      <div class="qr">{{ label.qr }}</div>
-      <div class="caption">{{ label.caption }}</div>
+    <section class="page" aria-label="Arkusz {{ loop.index }}">
+      <div class="grid">
+        {% for label in sheet %}
+        <div class="label box" data-url="{{ label.url }}">
+          <div class="code" style="font-size: {{ label.size }}mm">{{ label.code }}</div>
+          <div class="qr">{{ label.qr }}</div>
+          <div class="caption">{{ label.caption }}</div>
+        </div>
+        {% endfor %}
+      </div>
     </section>
     {% endif %}
     {% endfor %}

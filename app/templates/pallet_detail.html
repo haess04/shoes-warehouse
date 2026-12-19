@@ -42,7 +42,7 @@
   <form method="post" action="/pallets/{{ pallet.id }}/labels" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
     <label>Od numeru<input type="text" name="label_start" value="{{ form_value('label_start', next_label) }}" maxlength="100" required /><small>Pierwszy numer bez buta i bez naklejki. Możesz go zmienić.</small></label>
-    <label>Ile naklejek<input type="number" name="label_count" value="{{ form_value('label_count', default_label_count) }}" min="1" max="100" step="1" inputmode="numeric" required /><small>Każda naklejka na osobne pudełko.</small></label>
+    <label>Ile naklejek<input type="number" name="label_count" value="{{ form_value('label_count', default_label_count) }}" min="1" max="100" step="1" inputmode="numeric" required /><small>15 naklejek mieści się na jednym arkuszu 100×150.</small></label>
     <div class="form-actions full"><button type="submit" class="btn-primary">{{ icon('print') }} Drukuj naklejki na pudełka</button><a class="btn-outlined" href="/pallets/{{ pallet.id }}/labels/karton">{{ icon('print') }} Naklejka na karton {{ pallet.code }}</a></div>
   </form>
 </details>

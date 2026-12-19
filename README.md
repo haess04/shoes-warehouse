@@ -496,7 +496,9 @@ cofa i nie kasuje zapisanej ceny ani daty — aplikacja informuje, że nic nie z
 
 Naklejki są przygotowane pod etykiety 100×150 mm (np. drukarka termiczna Xprinter):
 
-- **Pudełko z butami** — duży numer buta (np. `BL030`), pod nim kod QR i kod palety.
+- **Pudełko z butami** — numer buta (np. `BL030`), pod nim kod QR i kod palety.
+  Naklejki mają ok. 33×30 mm: 15 sztuk (3 kolumny × 5 rzędów) na jednym arkuszu,
+  z kropkowanymi liniami do cięcia; 16. naklejka zaczyna kolejny arkusz.
   Na stronie palety: *Naklejki* → *Od numeru* i *Ile naklejek* → *Drukuj naklejki
   na pudełka*. Numery nie muszą jeszcze istnieć w magazynie: aplikacja zapamiętuje
   ostatni wydrukowany numer palety i następnym razem podpowiada pierwszy numer bez
@@ -507,8 +509,8 @@ Naklejki są przygotowane pod etykiety 100×150 mm (np. drukarka termiczna Xprin
   (np. `BOX_BL`), obrócone wzdłuż dłuższego boku etykiety.
 
 Przycisk otwiera stronę wydruku i od razu okno drukowania przeglądarki: wybierz
-drukarkę, rozmiar papieru 100×150 mm, marginesy *brak* i skalę 100%. Każda naklejka
-to osobna strona, bez pustej etykiety na końcu. Dopisek `?podglad=1` w adresie
+drukarkę, rozmiar papieru 100×150 mm, marginesy *brak* i skalę 100%. Każdy arkusz
+(i każda naklejka na karton) to osobna strona, bez pustej etykiety na końcu. Dopisek `?podglad=1` w adresie
 strony wydruku pokazuje podgląd bez otwierania okna drukowania.
 
 Kod QR prowadzi do `/k/<kod>` w aplikacji:

@@ -80,6 +80,11 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(html.count("<svg"), 15)
         self.assertIn("size: 100mm 150mm", html)
         self.assertIn("window.print()", html)
+        # Fifteen small box labels share one sheet; the sixteenth starts a new one.
+        self.assertEqual(html.count('<section class="page"'), 1)
+        more = self.client.get(f"/pallets/{self.pallet_id}/labels/print?od=BL030&ile=16").get_data(as_text=True)
+        self.assertEqual(more.count('<section class="page"'), 2)
+        self.assertIn("Arkusze: 2.", more)
 
         page = self.client.get(f"/pallets/{self.pallet_id}").get_data(as_text=True)
         self.assertIn('value="BL045"', page)
@@ -109,7 +114,7 @@ class LabelTests(unittest.TestCase):
     def test_carton_and_single_shoe_labels(self):
         carton = self.client.get(f"/pallets/{self.pallet_id}/labels/karton")
         self.assertEqual([url.rsplit("/", 1)[1] for url in self.label_urls(carton)], ["BOX_BL"])
-        self.assertIn('class="label carton"', carton.get_data(as_text=True))
+        self.assertIn('class="page label carton"', carton.get_data(as_text=True))
         single = self.client.get(f"/shoes/{self.shoe_id}/label")
         self.assertEqual([url.rsplit("/", 1)[1] for url in self.label_urls(single)], ["BL029"])
         self.assertIn("BOX_BL", single.get_data(as_text=True))

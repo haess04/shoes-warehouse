@@ -21,7 +21,7 @@ from app.analytics import PERIOD_OPTIONS, build_sales_analytics, valid_sale_pric
 from app.backup import BackupError, backup_status, create_backup
 from app.formatting import pln
 from app.labels import (code_range, label_address, label_count, label_start, make_label, next_label_start,
-                        pallet_prefix, split_code)
+                        pallet_prefix, sheets, split_code)
 from app.photo_compress import has_webp_twin, photo_compression
 
 
@@ -475,7 +475,8 @@ def scan_label(code: str):
 
 
 def render_labels(labels, title: str, back: str, address: str, reachable: bool):
-    return render_template("labels_print.html", labels=labels, title=title, back=back, address=address,
+    return render_template("labels_print.html", labels=labels, sheets=sheets(labels), title=title, back=back,
+                           address=address,
                            reachable=reachable, autoprint=not request.args.get("podglad"))
 
 

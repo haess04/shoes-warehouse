@@ -3,7 +3,8 @@
 ## Aktualizacja: naklejki z kodem QR i usunięcie kont Vinted
 
 - `app/labels.py` + szablon `labels_print.html` (samodzielna strona, bez `base.html`):
-  `@page { size: 100mm 150mm; margin: 0 }`, jedna `.label` na stronę, ostatnia bez
+  `@page { size: 100mm 150mm; margin: 0 }`, jedna `.page` na stronę (naklejki na pudełka w siatce
+  3×5 po 33×30 mm, `LABELS_PER_SHEET` = 15; naklejka na karton sama), ostatnia bez
   `break-after`, żeby drukarka termiczna nie wysuwała pustej etykiety. Kody QR robi
   `segno` (SVG w treści strony, korekcja błędów M). Rozmiar numeru liczony w mm
   z długości kodu (`text_size()`), żeby zawsze mieścił się w jednej linii.

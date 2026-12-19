@@ -20,6 +20,15 @@ from app.backup import local_setting
 from app.validation import identifier
 
 MAX_LABELS = 100
+# Box labels are small and cut by hand: 3 columns x 5 rows on one 100x150 mm sheet.
+LABELS_PER_SHEET = 15
+
+
+def sheets(labels: list[dict]) -> list[list[dict]]:
+    """Box labels fill grid sheets; a carton label takes a whole sheet."""
+    if labels and labels[0]["layout"] == "carton":
+        return [[label] for label in labels]
+    return [labels[i:i + LABELS_PER_SHEET] for i in range(0, len(labels), LABELS_PER_SHEET)]
 CODE = re.compile(r"^(.*?)(\d+)$")
 
 
@@ -129,8 +138,8 @@ def text_size(text: str, width_mm: float, largest_mm: float) -> float:
 
 def make_label(code: str, caption: str, address: str, layout: str) -> dict:
     url = address + url_for("inventory.scan_label", code=code)
-    # Text width left by the template: 100 mm minus 7 mm margins for a box label;
-    # 150 mm minus margins, the 70 mm QR code and the gap for a carton label.
-    width, largest = (86, 26) if layout == "box" else (56, 18)
+    # Text width left by the template: a 33 mm grid cell minus margins for a box
+    # label; 150 mm minus margins, the 70 mm QR code and the gap for a carton label.
+    width, largest = (30, 6) if layout == "box" else (56, 18)
     return {"code": code, "caption": caption, "url": url, "qr": qr_svg(url),
             "size": text_size(code, width, largest), "layout": layout}
