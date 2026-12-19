@@ -27,6 +27,7 @@ def init_database(app):
                 conn.exec_driver_sql("ALTER TABLE shoes ADD COLUMN sale_price FLOAT")
             if "sale_date" not in columns:
                 conn.exec_driver_sql("ALTER TABLE shoes ADD COLUMN sale_date DATE")
+            remove_vinted_accounts(conn, columns)
             add_missing_indexes(conn)
         app.config["PHOTOS_ROOT"].mkdir(parents=True, exist_ok=True)
     except Exception:
@@ -43,6 +44,16 @@ def enforce_foreign_keys(dbapi_connection, _record):
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
+
+
+def remove_vinted_accounts(conn, shoe_columns):
+    """The owner stopped using Vinted accounts: drop what that feature left behind.
+
+    The startup backup runs before this, so its copy still holds the accounts.
+    """
+    if "vinted_account_id" in shoe_columns:
+        conn.exec_driver_sql("ALTER TABLE shoes DROP COLUMN vinted_account_id")
+    conn.exec_driver_sql("DROP TABLE IF EXISTS vinted_accounts")
 
 
 def add_missing_indexes(conn):

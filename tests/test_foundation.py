@@ -210,6 +210,51 @@ class FoundationTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT * FROM shoe_photos ORDER BY id").fetchall(), before)
         self.make_app(root).extensions["offline_gate"].close()  # nothing left to migrate
 
+    def test_unused_vinted_accounts_are_removed_without_touching_other_rows(self):
+        root = self.root / "vinted"
+        root.mkdir()
+        # The shape the owner's database had: the column came from a later ALTER TABLE.
+        with closing(sqlite3.connect(root / "inventory.db")) as conn, conn:
+            conn.executescript("""
+                CREATE TABLE pallets (id INTEGER PRIMARY KEY, code VARCHAR(100) NOT NULL UNIQUE,
+                    delivery_date DATE NOT NULL, purchase_gross FLOAT NOT NULL, notes TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL);
+                CREATE TABLE shoes (id INTEGER NOT NULL, pallet_id INTEGER NOT NULL, internal_id VARCHAR(100) NOT NULL,
+                    name VARCHAR(255) NOT NULL, description TEXT, status VARCHAR(20) NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, sale_price FLOAT, sale_date DATE,
+                    vinted_account_id INTEGER, PRIMARY KEY (id),
+                    FOREIGN KEY(pallet_id) REFERENCES pallets (id) ON DELETE CASCADE);
+                CREATE UNIQUE INDEX ix_shoes_internal_id ON shoes (internal_id);
+                CREATE TABLE shoe_photos (id INTEGER PRIMARY KEY, shoe_id INTEGER NOT NULL REFERENCES shoes(id) ON DELETE CASCADE,
+                    file_path VARCHAR(1000) NOT NULL, sort_order INTEGER NOT NULL);
+                CREATE TABLE vinted_accounts (id INTEGER NOT NULL, name VARCHAR(255) NOT NULL, is_banned BOOLEAN NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, PRIMARY KEY (id));
+                CREATE UNIQUE INDEX ix_vinted_accounts_name ON vinted_accounts (name);
+                CREATE INDEX ix_vinted_accounts_is_banned ON vinted_accounts (is_banned);
+                INSERT INTO pallets (id, code, delivery_date, purchase_gross) VALUES (1, 'BOX_A', '2026-07-01', 500);
+                INSERT INTO vinted_accounts (id, name, is_banned) VALUES (1, 'konto', 0);
+                INSERT INTO shoes (id, pallet_id, internal_id, name, status, sale_price, sale_date, vinted_account_id)
+                    VALUES (1, 1, 'A001', 'Sold', 'sold', 120.5, '2026-08-01', 1),
+                           (2, 1, 'A002', 'Free', 'available', NULL, NULL, NULL);
+                INSERT INTO shoe_photos VALUES (1, 1, 'PALETY/BOX_A/A001/1.webp', 0);
+            """)
+            shoes_before = conn.execute(
+                "SELECT id, pallet_id, internal_id, name, status, sale_price, sale_date FROM shoes ORDER BY id").fetchall()
+        self.make_app(root)
+        with closing(sqlite3.connect(root / "inventory.db")) as conn:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertNotIn("vinted_accounts", tables)
+            self.assertFalse(conn.execute("SELECT 1 FROM sqlite_master WHERE sql LIKE '%vinted%'").fetchall())
+            self.assertEqual(conn.execute(
+                "SELECT id, pallet_id, internal_id, name, status, sale_price, sale_date FROM shoes ORDER BY id").fetchall(),
+                shoes_before)
+            # Rewriting the shoes table must not cascade into photos.
+            self.assertEqual(conn.execute("SELECT * FROM shoe_photos").fetchall(),
+                             [(1, 1, "PALETY/BOX_A/A001/1.webp", 0)])
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        again = self.make_app(root)  # nothing left to remove
+        self.assertIn(b"A001", again.test_client().get("/pallets/1").data)
+
     def test_database_enforces_foreign_keys(self):
         self.seed()
         with self.app.app_context(), get_session() as session:
