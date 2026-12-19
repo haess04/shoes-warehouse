@@ -201,24 +201,27 @@ def backup_status(app) -> dict:
     }
 
 
+def local_setting(app, section: str, option: str) -> str:
+    """One value from the local magazynier.ini next to inventory.db; empty when unset."""
+    settings = app.config["DATA_ROOT"] / SETTINGS_FILE
+    if not settings.is_file():
+        return ""
+    parser = configparser.ConfigParser(interpolation=None)  # keep Windows paths literal
+    try:
+        parser.read(settings, encoding="utf-8-sig")  # Notepad may add a BOM
+    except (configparser.Error, UnicodeDecodeError) as exc:
+        # Fail loudly: silently using another folder would hide the mistake.
+        raise ValueError(f"Niepoprawny plik {SETTINGS_FILE}: {exc}") from exc
+    return parser.get(section, option, fallback="").strip()
+
+
 def configured_folder(app) -> str:
     """Application config, then environment, then the local settings file, then backups/."""
     if app.config.get("BACKUP_DIR"):
         return str(app.config["BACKUP_DIR"])
     if os.environ.get("MAGAZYNIER_BACKUP_DIR"):
         return os.environ["MAGAZYNIER_BACKUP_DIR"]
-    settings = app.config["DATA_ROOT"] / SETTINGS_FILE
-    if settings.is_file():
-        parser = configparser.ConfigParser(interpolation=None)  # keep Windows paths literal
-        try:
-            parser.read(settings, encoding="utf-8-sig")  # Notepad may add a BOM
-        except (configparser.Error, UnicodeDecodeError) as exc:
-            # Fail loudly: silently backing up elsewhere would hide the mistake.
-            raise ValueError(f"Niepoprawny plik {SETTINGS_FILE}: {exc}") from exc
-        folder = parser.get("backup", "folder", fallback="").strip()
-        if folder:
-            return folder
-    return "backups"
+    return local_setting(app, "backup", "folder") or "backups"
 
 
 def init_backups(app):

@@ -20,6 +20,7 @@ from app.validation import FormError, calendar_date, form_handler, identifier, m
 from app.analytics import PERIOD_OPTIONS, build_sales_analytics, valid_sale_price
 from app.backup import BackupError, backup_status, create_backup
 from app.formatting import pln
+from app.photo_compress import has_webp_twin, photo_compression
 
 
 routes = Blueprint("inventory", __name__)
@@ -100,7 +101,7 @@ def is_supported_image(path_obj: Path) -> bool:
     return path_obj.is_file() and path_obj.suffix.lower() in IMAGE_EXTENSIONS
 
 
-def sync_shoe_photos(session, pallet: Pallet, shoe: Shoe) -> dict:
+def sync_shoe_photos(session, pallet: Pallet, shoe: Shoe, compression=None) -> dict:
     try:
         identifier(pallet.code, "Kod palety")
         identifier(shoe.internal_id, "ID buta")
@@ -113,8 +114,15 @@ def sync_shoe_photos(session, pallet: Pallet, shoe: Shoe) -> dict:
     root = current_app.config["DATA_ROOT"].resolve()
     if not folder.resolve().is_relative_to(root) or folder.resolve() != folder:
         raise FormError({"_form": "Folder zdjęć wychodzi poza dozwolony katalog."})
+    if compression is not None:
+        for old_path, new_path in compression.compress_folder(folder).items():
+            # Every row of this file keeps its id and order: any shoe, any older spelling.
+            (session.query(ShoePhoto)
+             .filter(func.lower(func.replace(ShoePhoto.file_path, "\\", "/")) == old_path.lower())
+             .update({ShoePhoto.file_path: new_path}, synchronize_session="fetch"))
     disk_photos = sorted([p for p in folder.iterdir()
-                          if is_supported_image(p) and p.resolve().is_relative_to(folder.resolve())],
+                          if is_supported_image(p) and p.resolve().is_relative_to(folder.resolve())
+                          and not has_webp_twin(p, to_rel_path(p))],
                          key=lambda x: x.name.lower())
     disk_rel_paths = [to_rel_path(p) for p in disk_photos]
 
@@ -580,7 +588,7 @@ def update_shoe_details(shoe_id: int):
 @routes.post("/pallets/<int:pallet_id>/photos/sync-all")
 @form_handler("pallet_detail", "Zakończono synchronizację zdjęć.")
 def sync_all_photos_in_pallet(pallet_id: int):
-    with get_session() as session:
+    with photo_compression() as compression, get_session() as session:
         pallet = session.query(Pallet).filter(Pallet.id == pallet_id).first()
         if not pallet:
             return redirect(url_for("inventory.home"))
@@ -588,15 +596,26 @@ def sync_all_photos_in_pallet(pallet_id: int):
         shoes = session.query(Shoe).filter(Shoe.pallet_id == pallet_id).all()
         totals = {"added": 0, "removed": 0, "missing": 0}
         for shoe in shoes:
-            stats = sync_shoe_photos(session, pallet, shoe)
+            stats = sync_shoe_photos(session, pallet, shoe, compression)
             for key in totals:
                 totals[key] += stats[key]
 
         session.commit()
-        g.success_message = (f"Synchronizacja: dodano {totals['added']}, usunięto powiązania {totals['removed']}. "
-                             f"Brak folderu dla {totals['missing']} produktów. Plików nie usunięto z dysku.")
+        report_sync(f"Synchronizacja: dodano {totals['added']}, usunięto powiązania {totals['removed']}. "
+                    f"Brak folderu dla {totals['missing']} produktów. Plików nie usunięto z dysku.", compression)
 
     return redirect(url_for("inventory.pallet_detail", pallet_id=pallet_id))
+
+
+def report_sync(message: str, compression):
+    """After the commit: finish the compression and describe the whole synchronization."""
+    if compression is not None:
+        compression.remove_sources()
+        details, category = compression.summary()
+        if details:
+            message = f"{message} {details}"
+            g.flash_category = category
+    g.success_message = message
 
 
 @routes.post("/shoes/<int:shoe_id>/toggle-status")
@@ -673,7 +692,7 @@ def delete_shoe(shoe_id: int):
 @routes.post("/shoes/<int:shoe_id>/photos/sync")
 @form_handler("shoe_detail", "Zakończono synchronizację zdjęć.")
 def sync_photos_for_shoe(shoe_id: int):
-    with get_session() as session:
+    with photo_compression() as compression, get_session() as session:
         shoe = session.query(Shoe).filter(Shoe.id == shoe_id).first()
         if not shoe:
             return redirect(url_for("inventory.home"))
@@ -682,10 +701,11 @@ def sync_photos_for_shoe(shoe_id: int):
         if not pallet:
             return redirect(url_for("inventory.home"))
 
-        stats = sync_shoe_photos(session, pallet, shoe)
+        stats = sync_shoe_photos(session, pallet, shoe, compression)
         session.commit()
-        g.success_message = ("Nie znaleziono folderu zdjęć. Nic nie zmieniono." if stats["missing"] else
-                             f"Zdjęcia: dodano {stats['added']}, usunięto powiązania {stats['removed']}. Plików nie usunięto z dysku.")
+        report_sync("Nie znaleziono folderu zdjęć. Nic nie zmieniono." if stats["missing"] else
+                    f"Zdjęcia: dodano {stats['added']}, usunięto powiązania {stats['removed']}. "
+                    "Plików nie usunięto z dysku.", compression)
 
     return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))
 

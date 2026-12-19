@@ -16,6 +16,9 @@ def create_app(config=None):
 
     init_gate(app)
     configure_session(app)
+    from app.photo_compress import init_photo_compression
+
+    init_photo_compression(app)  # a wrong originals folder stops the start before the database opens
 
     from app.main import routes
 

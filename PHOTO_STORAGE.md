@@ -269,5 +269,21 @@ syntetyczne: awarie na granicach trwałości, wznowienie i wycofanie po kasowani
 zmienione źródła/archiwa/bazy, współdzielone referencje, duplikaty rdzeni,
 blokady startu i żądań, brak powiększania, orientację, przezroczystość,
 kolizje, odłączenie nośnika i brak miejsca. Raporty, logi, źródła, snapshoty,
-znacznik konserwacji i dziennik nie należą do repozytorium. Automatyczny ingest
-oraz miniatury pozostają poza zakresem tej ręcznej partii.
+znacznik konserwacji i dziennik nie należą do repozytorium. Miniatury pozostają
+poza zakresem tej ręcznej partii; nowe zdjęcia obsługuje kompresja opisana niżej.
+
+## Kompresja nowych zdjęć przy synchronizacji (w aplikacji)
+
+Ręczne partie zmniejszają zdjęcia, które już leżą w `PALETY`. Nowe zdjęcia
+kompresuje sama aplikacja przy synchronizacji, gdy w `magazynier.ini` wskazano
+folder pełnych wersji (`[photos] originals = ...`, poza katalogiem danych).
+Polityka obrazu jest ta sama (wspólna funkcja `encode()`), a nazwy WebP mają ten
+sam schemat `<nazwa>.m82-<sha256 ścieżki>.webp`, więc późniejsza ręczna partia
+traktuje je jak istniejące WebP. Szczegóły i kolejność kroków:
+[README — automatyczna kompresja](README.md#automatyczna-kompresja-nowych-zdjęć).
+
+W odróżnieniu od partii offline aplikacja nie zatrzymuje pracy na czas kompresji:
+działa w obrębie jednego folderu buta, pod blokadą procesu, i przełącza bazę we
+własnej transakcji synchronizacji. Pełne pliki trafiają do
+`<folder pełnych wersji>/PALETY/...` z dziennikiem `kompresja.jsonl`; nie są
+częścią archiwów `archive-*` tworzonych przez `tools/photo_archive.py`.

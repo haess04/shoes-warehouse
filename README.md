@@ -11,7 +11,8 @@ Lokalna aplikacja webowa do zarządzania magazynem butów przechowywanych w pale
 - filtrowanie oraz wyszukiwanie butów po identyfikatorze lub nazwie,
 - oznaczanie buta jako dostępny/sprzedany,
 - zapisywanie ceny i daty sprzedaży,
-- synchronizacja zdjęć z lokalnej struktury katalogów,
+- synchronizacja zdjęć z lokalnej struktury katalogów, z automatyczną kompresją
+  nowych zdjęć do WebP i kopią pełnych wersji na innym dysku,
 - galeria zdjęć produktu z powiększaniem po kliknięciu i usuwaniem pojedynczych zdjęć do kosza,
 - dashboard sprzedaży, kosztów i stanu magazynu,
 - prosty inspektor bazy danych.
@@ -35,8 +36,8 @@ Lokalna aplikacja webowa do zarządzania magazynem butów przechowywanych w pale
 [Instrukcja bezpiecznego audytu i próbek kompresji](PHOTO_STORAGE.md) opisuje
 niezależne narzędzie tylko do odczytu. Próby JPEG/WebP powstają wyłącznie na
 prywatnych, ignorowanych kopiach; oryginały i baza pozostają bez zmian.
-Nie jest to migracja ani automatyczne zwalnianie miejsca — kolejne decyzje
-wymagają oceny próbek i osobnego zatwierdzenia.
+Ten sam dokument opisuje ręczne partie kompresji całego folderu (offline) oraz
+[automatyczną kompresję przy synchronizacji](#automatyczna-kompresja-nowych-zdjęć).
 
 ## Analityka — część 1
 
@@ -208,6 +209,7 @@ app/
   analytics.py         # obliczenia sprzedaży i wykresu
   backup.py            # automatyczne kopie bazy i ich rotacja
   media.py             # bezpieczny dostęp do zdjęć i podglądy WebP
+  photo_compress.py    # kompresja nowych zdjęć przy synchronizacji
   validation.py        # walidacja formularzy
   database.py          # konfiguracja SQLite / SQLAlchemy
   models.py            # modele: Pallet, Shoe, ShoePhoto
@@ -226,7 +228,7 @@ PALETY/                # prywatne zdjęcia produktów
 .thumb_cache/          # lokalny cache podglądów zdjęć
 backups/               # automatyczne kopie bazy (domyślna lokalizacja)
 KOSZ_ZDJEC/            # zdjęcia usunięte w aplikacji (do przywrócenia)
-magazynier.ini         # lokalne ustawienia, np. folder kopii zapasowych
+magazynier.ini         # lokalne ustawienia: folder kopii bazy i pełnych wersji zdjęć
 ```
 
 Te ścieżki są ignorowane przez `.gitignore`.
@@ -404,7 +406,8 @@ automatyczne kopie bazy są już wdrożone, a produkcyjny serwer pozostaje do os
   rekordów zdjęć w bazie. Brak możliwości pobrania bazy, konfiguracji czy kodu
   przez trasę mediów. Nowe zdjęcia umieszczaj w standardowym katalogu `PALETY/`.
 - Synchronizacja informuje o liczbie dodanych i usuniętych powiązań oraz brakujących
-  folderach. Błąd w trakcie synchronizacji wycofuje transakcję, bez usuwania plików.
+  folderach. Błąd w trakcie synchronizacji wycofuje transakcję i nie usuwa żadnego
+  pełnego zdjęcia (patrz kompresja poniżej).
 
 Do podpisywania sesji z potwierdzeniami aplikacja tworzy lokalny plik `.session-key`
 w katalogu danych. Jest ignorowany przez Git; nie publikuj go ani nie edytuj ręcznie.
@@ -427,6 +430,46 @@ PALETY/PALETA_A/A001/zdjecie1.jpg
 
 Następnie w aplikacji można użyć przycisku synchronizacji zdjęć dla jednego buta albo całej palety.
 
+### Automatyczna kompresja nowych zdjęć
+
+Zdjęcia z telefonu zajmują po 3–5 MB. Gdy w `magazynier.ini` wskazany jest folder
+pełnych wersji (najlepiej na innym dysku), synchronizacja sama zmniejsza nowe zdjęcia:
+
+```ini
+[photos]
+originals = I:\MAGAZYNIER_ORYGINALY
+```
+
+Dla każdego pliku JPG/PNG w folderze buta, po kolei:
+
+1. powstaje WebP o jakości 82 i najwyżej 1600 px na dłuższym boku, z poprawnym
+   obrotem i bez danych GPS/EXIF — tak samo jak w ręcznych partiach kompresji;
+2. pełny plik jest kopiowany do folderu pełnych wersji z tą samą ścieżką
+   (np. `I:\MAGAZYNIER_ORYGINALY\PALETY\PALETA_A\A001\zdjecie1.jpg`), a kopia jest
+   sprawdzana sumą SHA-256; istniejący inny plik nigdy nie jest nadpisywany
+   (dostaje nazwę `zdjecie1-2.jpg`);
+3. WebP trafia obok jako `zdjecie1.m82-<skrót>.webp`, a powiązania w bazie
+   przechodzą na niego w tej samej transakcji co synchronizacja (numer i kolejność
+   zdjęcia zostają);
+4. dopiero po zapisaniu bazy pełny plik znika z folderu buta.
+
+Każde zdjęcie dopisuje wiersz do `kompresja.jsonl` w folderze pełnych wersji
+(ścieżka, suma SHA-256, rozmiary). Przerwanie w dowolnym momencie zostawia pełny
+plik w folderze; JPG, obok którego jest już jego WebP, nie jest ponownie podpinany,
+a następna synchronizacja kończy pracę. Uszkodzone pliki i takie, z których WebP
+wyszedłby większy, zostają bez zmian.
+
+Jedno kliknięcie kompresuje zdjęcia przez najwyżej 45 sekund (ok. 50 zdjęć). Resztę
+aplikacja podpina na razie w pełnej wersji i podaje, ile zostało — wystarczy
+kliknąć synchronizację jeszcze raz. Gdy folder pełnych wersji jest niedostępny
+(np. odłączony dysk), zdjęcia są podpinane bez kompresji, a aplikacja o tym informuje.
+Folder musi być pełną ścieżką poza katalogiem danych; zmienna środowiskowa
+`MAGAZYNIER_ORIGINALS_DIR` ma pierwszeństwo przed plikiem. Bez tego ustawienia
+synchronizacja działa jak wcześniej i niczego nie kompresuje.
+
+Folder pełnych wersji to jedyna kopia zdjęć w pełnej jakości — nie usuwaj go
+i obejmij go własną kopią zapasową, jeśli to możliwe.
+
 Złe zdjęcie usuniesz przyciskiem kosza pod zdjęciem w galerii produktu (z potwierdzeniem).
 Plik nie znika: trafia do folderu `KOSZ_ZDJEC/` z tą samą ścieżką co wcześniej, np.
 `KOSZ_ZDJEC/PALETY/PALETA_A/A001/zdjecie1.jpg`, bo zostawiony w folderze buta
@@ -437,8 +480,8 @@ Zdjęcie przypisane ręcznie spoza folderu buta jest tylko odpinane, a plik zost
 
 Listy produktów i galeria pokazują lekkie podglądy WebP (240 px po krótszym boku
 dla miniatur, 960 px po dłuższym w galerii), tworzone przy pierwszym wyświetleniu
-w ignorowanym katalogu `.thumb_cache/`. Oryginały nie są zmieniane, a powiększenie
-zawsze pokazuje oryginalny plik. Podgląd odświeża się sam po podmianie zdjęcia;
+w ignorowanym katalogu `.thumb_cache/`. Podglądy nie zmieniają plików w `PALETY`,
+a powiększenie zawsze pokazuje plik z folderu buta. Podgląd odświeża się sam po podmianie zdjęcia;
 katalog `.thumb_cache/` można w każdej chwili usunąć — odtworzy się w miarę przeglądania.
 
 Oznaczenie sprzedaży i przywrócenie dostępności podają wprost docelowy status.

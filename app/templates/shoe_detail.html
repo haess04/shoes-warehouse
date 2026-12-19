@@ -33,6 +33,7 @@
       <details class="inline-disclosure" id="photo-settings" {% if g.form_errors and request.path.endswith('/photos') %}open{% endif %}>
         <summary>{{ icon('more') }} Folder i ręczne dodawanie {{ icon('chevron', 'disclosure-chevron') }}</summary>
         <p class="field-help">Folder zdjęć tego produktu:</p><p class="path-display">{{ expected_dir }}</p>
+        {% if config.PHOTO_ORIGINALS_DIR %}<p class="field-help">Synchronizacja zmniejsza nowe zdjęcia JPG i PNG do WebP. Pełne wersje przenosi do folderu {{ config.PHOTO_ORIGINALS_DIR }}.</p>{% endif %}
         <form method="post" action="/shoes/{{ shoe.id }}/photos" class="form-grid">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
           <label class="full">Ścieżka istniejącego zdjęcia<input type="text" name="file_path" value="{{ form_value('file_path') }}" maxlength="1000" placeholder="np. PALETY/PALETA_A/A001/1.jpg" required /></label>

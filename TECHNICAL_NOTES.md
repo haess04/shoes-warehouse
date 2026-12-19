@@ -1,5 +1,32 @@
 # Magazynier — notatka techniczna
 
+## Aktualizacja: kompresja zdjęć przy synchronizacji
+
+- `app/photo_compress.py`, włączane folderem pełnych wersji: `PHOTO_ORIGINALS_DIR`
+  → `MAGAZYNIER_ORIGINALS_DIR` → `[photos] originals` w `magazynier.ini`
+  (`backup.local_setting()`). Ścieżka musi być absolutna i rozłączna z `DATA_ROOT`;
+  zła wartość zatrzymuje `create_app()` przed otwarciem bazy. Bez ustawienia
+  `photo_compression()` daje `None` i synchronizacja działa jak dawniej.
+- Trasy synchronizacji (but, paleta) trzymają przez całe żądanie jedną blokadę
+  procesu (Waitress ma 8 wątków). `sync_shoe_photos(..., compression)` najpierw
+  wywołuje `compress_folder()`, potem przepina wiersze `ShoePhoto` o tej samej
+  ścieżce (dowolny but, `\` lub inna wielkość liter) na WebP przez `UPDATE` —
+  `id` i `sort_order` zostają. `report_sync()` po commicie usuwa pełne pliki
+  (`remove_sources()`, tylko przy niezmienionym rozmiarze i mtime) i dokleja opis.
+- Kolejność dla pliku: `tools.photo_migrate.encode()` do `.kompresja-*.tmp` w folderze
+  buta (ta sama polityka co partie offline) → kopia do `<folder>/<ścieżka względna>`
+  z SHA-256 liczonym przy kopiowaniu i ponownie po publikacji (hard link bez
+  nadpisywania, inny plik → `-2`) → kontrola, że źródło się nie zmieniło →
+  publikacja `<stem>.m82-<sha256 ścieżki>.webp` → wiersz w `kompresja.jsonl`.
+- Odporność: plik z bliźniaczym WebP (`has_webp_twin()`) nie jest podpinany przez
+  synchronizację, nawet gdy kompresja jest wyłączona; kolejna synchronizacja
+  przyjmuje istniejący WebP (po dekodowaniu), dopina kopię i kończy. Uszkodzone /
+  niezmniejszone pliki są zapamiętywane w pamięci procesu (ścieżka, rozmiar, mtime).
+  Limit `PHOTO_COMPRESS_SECONDS` (45 s) — reszta zostaje podpięta w pełnej wersji.
+  Rezerwa 1 GiB wolnego miejsca na obu dyskach; brak folderu lub miejsca → komunikat
+  `info` i zero zmian w plikach.
+- Testy: `tests/test_photo_compress.py` (12 przypadków na syntetycznych obrazach).
+
 ## Aktualizacja: porządki i stabilność
 
 - Usuwanie zdjęcia: `POST /shoes/<shoe_id>/photos/<photo_id>/delete` (zastępuje
@@ -280,6 +307,7 @@ app/
   analytics.py     # obliczenia sprzedaży i wykresu (Decimal)
   backup.py        # kopie zapasowe bazy i ich rotacja
   media.py         # bezpieczne ścieżki zdjęć i podglądy WebP
+  photo_compress.py # kompresja nowych zdjęć przy synchronizacji
   formatting.py    # polski zapis kwot i liczb
   validation.py    # walidacja i form_handler()
   config.py        # ścieżki danych i klucz sesji
@@ -421,7 +449,7 @@ Pliki są przechowywane poza bazą:
 PALETY/<KOD_PALETY>/<ID_BUTA>/zdjecie.jpg
 ```
 
-Synchronizacja przegląda katalog buta i tworzy rekordy `ShoePhoto`. Trasa `/media/<path:rel_path>` udostępnia obraz, a `safe_media_path()` sprawdza, czy wynikowa ścieżka nadal znajduje się wewnątrz katalogu `PALETY` (albo jest zarejestrowanym starszym plikiem). To zabezpiecza przed path traversal. Usunięte w aplikacji zdjęcia trafiają do `KOSZ_ZDJEC/`, poza zasięgiem synchronizacji i `/media`.
+Synchronizacja przegląda katalog buta i tworzy rekordy `ShoePhoto`. Trasa `/media/<path:rel_path>` udostępnia obraz, a `safe_media_path()` sprawdza, czy wynikowa ścieżka nadal znajduje się wewnątrz katalogu `PALETY` (albo jest zarejestrowanym starszym plikiem). To zabezpiecza przed path traversal. Usunięte w aplikacji zdjęcia trafiają do `KOSZ_ZDJEC/`, poza zasięgiem synchronizacji i `/media`. Przy skonfigurowanym folderze pełnych wersji synchronizacja zamienia nowe JPG/PNG na WebP, a pełny plik przenosi na inny dysk (`app/photo_compress.py`, opis na początku notatki).
 
 Galeria szczegółów używa lightboxa w vanilla JavaScript. Kliknięcie miniatury otwiera obraz nad stroną. Podgląd można zamknąć przyciskiem, kliknięciem tła lub klawiszem Escape. CSS ogranicza obraz do rozmiaru okna i blokuje przewijanie strony w tle.
 
