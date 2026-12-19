@@ -13,6 +13,7 @@ Lokalna aplikacja webowa do zarządzania magazynem butów przechowywanych w pale
 - zapisywanie ceny i daty sprzedaży,
 - synchronizacja zdjęć z lokalnej struktury katalogów, z automatyczną kompresją
   nowych zdjęć do WebP i kopią pełnych wersji na innym dysku,
+- zdjęcia robione telefonem i wysyłane prosto na kartę buta,
 - galeria zdjęć produktu z powiększaniem po kliknięciu i usuwaniem pojedynczych zdjęć do kosza,
 - naklejki z kodem QR (etykiety 100×150 mm) na pudełka i kartony, drukowane z zakresu
   numerów także przed dodaniem butów; skan telefonem otwiera kartę buta, paletę
@@ -213,6 +214,7 @@ app/
   backup.py            # automatyczne kopie bazy i ich rotacja
   media.py             # bezpieczny dostęp do zdjęć i podglądy WebP
   photo_compress.py    # kompresja nowych zdjęć przy synchronizacji
+  photo_upload.py      # zdjęcia wysyłane z telefonu na kartę buta
   labels.py            # naklejki z kodem QR do druku
   validation.py        # walidacja formularzy
   database.py          # konfiguracja SQLite / SQLAlchemy
@@ -420,7 +422,17 @@ się w ciasteczkach. Obecnie klucz służy również do sesji logowania i token�
 
 ## Zdjęcia produktów
 
-Aplikacja nie wysyła zdjęć przez formularz. Zdjęcia należy umieszczać ręcznie w lokalnym katalogu `PALETY` według schematu:
+Najprościej dodać zdjęcia z telefonu: na karcie buta przycisk *Dodaj zdjęcia* otwiera
+aparat albo galerię, a wybrane zdjęcia (do 30 naraz, każde do 40 MB) wysyłają się od razu.
+Aplikacja sprawdza, czy to JPG, PNG albo WebP, i zapisuje je w folderze buta pod nazwą
+z datą i godziną (np. `20261219_153012.jpg`, kolejne z dopiskiem `_2`), nigdy nie
+nadpisując istniejących plików. Jeśli choć jeden plik jest zły, nie zostaje żaden.
+Potem działa zwykła synchronizacja tego buta: zdjęcia są podpinane, a przy
+skonfigurowanym folderze pełnych wersji od razu zmniejszane do WebP.
+Format HEIC (iPhone) nie jest obsługiwany — przeglądarka telefonu zwykle sama
+zamienia go na JPG, a jeśli nie, ustaw w aparacie zapis w formacie JPG.
+
+Zdjęcia można też umieszczać ręcznie w lokalnym katalogu `PALETY` według schematu:
 
 ```text
 PALETY/<KOD_PALETY>/<ID_BUTA>/plik.jpg

@@ -12,6 +12,9 @@ def create_app(config=None):
     if (app.config.get("AUTH_DISABLED") or app.config.get("WTF_CSRF_ENABLED") is False) and not app.testing:
         raise ValueError("Authentication and CSRF may only be disabled in isolated tests")
     configure_paths(app)
+    from app.photo_upload import MAX_REQUEST_BYTES
+
+    app.config.setdefault("MAX_CONTENT_LENGTH", MAX_REQUEST_BYTES)
     from tools.offline_lock import init_gate
 
     init_gate(app)
@@ -46,6 +49,11 @@ def create_app(config=None):
     @app.errorhandler(404)
     def not_found(error):
         return render_template("error.html", status=404, message="Nie znaleziono strony lub pliku."), 404
+
+    @app.errorhandler(413)
+    def too_large(error):
+        return render_template("error.html", status=413,
+                               message="Za dużo danych naraz. Wyślij mniej zdjęć w jednej partii."), 413
 
     @app.errorhandler(500)
     def server_error(error):

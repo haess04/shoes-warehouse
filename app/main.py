@@ -23,6 +23,7 @@ from app.formatting import pln
 from app.labels import (code_range, label_address, label_count, label_start, make_label, next_label_start,
                         pallet_prefix, sheets, split_code)
 from app.photo_compress import has_webp_twin, photo_compression
+from app.photo_upload import UploadError, save_uploads
 
 
 routes = Blueprint("inventory", __name__)
@@ -820,6 +821,31 @@ def sync_photos_for_shoe(shoe_id: int):
                     "Plików nie usunięto z dysku.", compression)
 
     return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id))
+
+
+@routes.post("/shoes/<int:shoe_id>/photos/upload")
+@form_handler("shoe_detail", "Dodano zdjęcia.")
+def upload_photos(shoe_id: int):
+    """Photos from the phone go to the shoe folder, then the usual synchronization links them."""
+    with photo_compression() as compression, get_session() as session:
+        shoe = session.get(Shoe, shoe_id)
+        pallet = shoe.pallet
+        try:
+            identifier(pallet.code, "Kod palety")
+            identifier(shoe.internal_id, "ID buta")
+        except ValueError as exc:
+            raise FormError({"photos": str(exc)}) from exc
+        folder = shoe_photo_folder(pallet, shoe) or expected_shoe_dir(pallet.code, shoe.internal_id)
+        if not folder.resolve().is_relative_to(current_app.config["DATA_ROOT"].resolve()):
+            raise FormError({"photos": "Folder zdjęć wychodzi poza dozwolony katalog."})
+        try:
+            saved = save_uploads(request.files.getlist("photos"), folder)
+        except UploadError as exc:
+            raise FormError({"photos": str(exc)}) from exc
+        sync_shoe_photos(session, pallet, shoe, compression)
+        session.commit()
+        report_sync(f"Dodano zdjęcia z telefonu: {len(saved)}.", compression)
+    return redirect(url_for("inventory.shoe_detail", shoe_id=shoe_id, _anchor="product-photos-title"))
 
 
 @routes.post("/shoes/<int:shoe_id>/photos")

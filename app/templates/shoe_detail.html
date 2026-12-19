@@ -4,7 +4,7 @@
 {% block content %}
 <nav class="breadcrumbs" aria-label="Ścieżka nawigacji"><a href="/">Magazyn</a><span aria-hidden="true">/</span><a href="/pallets/{{ pallet.id }}">{{ pallet.code }}</a><span aria-hidden="true">/</span><span aria-current="page">{{ shoe.internal_id }}</span></nav>
 <section class="page-heading product-heading">
-  <div><span class="section-kicker">Karta produktu</span><h1 id="product-copy-title" data-copy-plain>{{ shoe.internal_id }} - {{ shoe.name }}</h1><div class="product-title-actions"><p class="hero-subtitle">Paleta <a href="/pallets/{{ pallet.id }}">{{ pallet.code }}</a></p><button type="button" class="btn-tonal btn-small" data-copy-target="product-copy-title">{{ icon('copy') }} Kopiuj do Excela</button><a class="btn-tonal btn-small" href="/shoes/{{ shoe.id }}/label">{{ icon('print') }} Drukuj naklejkę</a><span class="copy-status" role="status" aria-live="polite"></span></div></div>
+  <div><span class="section-kicker">Karta produktu</span><h1 id="product-copy-title" data-copy-plain>{{ shoe.internal_id }} - {{ shoe.name }}</h1><div class="product-title-actions"><p class="hero-subtitle">Paleta <a href="/pallets/{{ pallet.id }}">{{ pallet.code }}</a></p><button type="button" class="btn-tonal btn-small" data-copy-target="product-copy-title">{{ icon('copy') }} Kopiuj do Excela</button><label class="btn-tonal btn-small photo-upload-button" for="photo-input">{{ icon('camera') }} Dodaj zdjęcia</label><a class="btn-tonal btn-small" href="/shoes/{{ shoe.id }}/label">{{ icon('print') }} Drukuj naklejkę</a><span class="copy-status" role="status" aria-live="polite"></span></div></div>
   <span class="badge {{ shoe.status }}">{% if shoe.status == 'sold' %}{{ icon('check') }} Sprzedane{% else %}Dostępne w magazynie{% endif %}</span>
 </section>
 
@@ -26,9 +26,14 @@
         {% endfor %}
       </div>
       {% else %}
-      <div class="dashboard-empty">{{ icon('image') }}<strong>Jeszcze bez zdjęć</strong><span>Umieść zdjęcia w folderze produktu i uruchom synchronizację.</span></div>
+      <div class="dashboard-empty">{{ icon('image') }}<strong>Jeszcze bez zdjęć</strong><span>Zrób zdjęcia telefonem przyciskiem poniżej albo umieść je w folderze produktu i uruchom synchronizację.</span></div>
       {% endif %}
-      <div class="gallery-tools"><form method="post" action="/shoes/{{ shoe.id }}/photos/sync">
+      <div class="gallery-tools"><form method="post" action="/shoes/{{ shoe.id }}/photos/upload" enctype="multipart/form-data" class="photo-upload" data-auto-upload>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <label class="btn-primary photo-upload-button">{{ icon('camera') }} Dodaj zdjęcia<input type="file" id="photo-input" name="photos" accept="image/*" multiple required class="visually-hidden" /></label>
+        <noscript><button type="submit" class="btn-tonal">Wyślij wybrane</button></noscript>
+        <span class="upload-status" role="status" aria-live="polite"></span></form>
+      <form method="post" action="/shoes/{{ shoe.id }}/photos/sync">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" /><button type="submit" class="btn-outlined">{{ icon('sync') }} Synchronizuj zdjęcia</button></form></div>
       <details class="inline-disclosure" id="photo-settings" {% if g.form_errors and request.path.endswith('/photos') %}open{% endif %}>
         <summary>{{ icon('more') }} Folder i ręczne dodawanie {{ icon('chevron', 'disclosure-chevron') }}</summary>

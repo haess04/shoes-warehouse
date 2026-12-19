@@ -1,5 +1,20 @@
 # Magazynier — notatka techniczna
 
+## Aktualizacja: zdjęcia z telefonu
+
+- `POST /shoes/<id>/photos/upload` (multipart, pole `photos`, `accept="image/*"`;
+  `app-ui.js` wysyła formularz od razu po wyborze plików). `app/photo_upload.py`:
+  każdy plik strumieniowo do `.upload-*.tmp` w folderze buta (limit 40 MB/plik,
+  30 plików), `Image.open` + `verify()` — tylko JPEG/PNG/WEBP; dopiero gdy wszystkie
+  są dobre, publikacja `RRRRMMDD_GGMMSS[_n].<ext>` przez `os.link` (bez nadpisywania),
+  inaczej żaden plik nie zostaje. Pozostałości `.upload-*.tmp` starsze niż godzina
+  są sprzątane przy kolejnym wysłaniu.
+- Folder: `shoe_photo_folder()` albo nowy `expected_shoe_dir()`; potem zwykłe
+  `sync_shoe_photos(..., compression)` i `report_sync()` pod tą samą blokadą
+  kompresji, więc nowe JPG/PNG od razu idą do WebP.
+- `MAX_CONTENT_LENGTH` = 300 MB dla całej aplikacji; 413 ma własny komunikat.
+- Testy: `tests/test_photo_upload.py`.
+
 ## Aktualizacja: naklejki z kodem QR i usunięcie kont Vinted
 
 - `app/labels.py` + szablon `labels_print.html` (samodzielna strona, bez `base.html`):

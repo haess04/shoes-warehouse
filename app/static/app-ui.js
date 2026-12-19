@@ -88,6 +88,18 @@
     });
   });
 
+  // Choosing photos (camera or gallery) sends them at once: no second button to find.
+  document.querySelectorAll('form[data-auto-upload]').forEach((form) => {
+    const input = form.querySelector('input[type="file"]');
+    const status = form.querySelector('.upload-status');
+    input?.addEventListener('change', () => {
+      const count = input.files.length;
+      if (!count) return;
+      if (status) status.textContent = `Wysyłanie zdjęć: ${count}… Nie zamykaj strony.`;
+      form.requestSubmit();
+    });
+  });
+
   document.querySelectorAll('[data-close-form]').forEach((trigger) => {
     trigger.addEventListener('click', () => {
       const panel = document.getElementById(trigger.dataset.closeForm);

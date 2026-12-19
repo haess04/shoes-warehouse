@@ -411,6 +411,10 @@ td a:hover { color: var(--primary); }
 .gallery-zoom-hint { display: inline-flex; align-items: center; gap: 6px; }
 .gallery-zoom-hint .icon { width: 16px; height: 16px; }
 .gallery-tools { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.photo-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.photo-upload-button { cursor: pointer; }
+.photo-upload-button:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.upload-status { color: var(--on-surface-variant); font-size: 14px; }
 .gallery-section .inline-disclosure { margin-top: 20px; }
 .product-description .description-text { margin-bottom: 0; }
 .sale-panel { background: var(--surface-container); }
